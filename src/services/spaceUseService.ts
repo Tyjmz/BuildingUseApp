@@ -1,0 +1,123 @@
+import floorPlanData from '../data/floorplans.json';
+import areaData from '../data/areas.json';
+import furnitureTypes from '../data/furniture.json';
+import defaultLayout from '../data/default-layout.json';
+
+/** The application uses these small, stable interfaces so screens do not depend on file formats. */
+export type Floor = { id: number; name: string; image: string };
+export type Region = { id: string; name: string; room: string; points: { x: number; y: number }[] };
+export type SeatRecord = { occupied: boolean; activity: string[] };
+export type FurnitureItem = { id: string; x: number; y: number; typeId: number; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
+export type Survey = { id: string; title: string; surveyor: string; createdAt: string; floorId: number; floorName: string; furniture: FurnitureItem[] };
+export type FurnitureType = { ftype: number; name: string; seats: number; image: string };
+
+const SAVED_SURVEYS_KEY = 'spaceuse.surveys.v1';
+const SAVED_LAYOUTS_KEY = 'spaceuse.layouts.v1';
+
+/** Returns the supported floors in the order provided by the original application data. */
+export function getFloors(): Floor[] {
+  return (floorPlanData as Floor[]).filter((floor) => /^Floor [123]$/.test(floor.name));
+}
+
+/** Converts the original keyed area JSON into arrays that are simple to render as map polygons. */
+export function getRegions(floorName: string): Region[] {
+  const allAreas = (areaData as { Areas: Record<string, Record<string, any>> }).Areas;
+  return Object.entries(allAreas[floorName] ?? {}).map(([id, area]) => ({
+    id, name: area.name, room: area.facilities_id,
+    // In the legacy file v_x is the vertical map coordinate (Leaflet latitude) and v_y is horizontal.
+    points: Object.values(area.points).map((point: any) => ({ x: point.v_y, y: point.v_x })),
+  }));
+}
+
+/** Exposes original furniture labels and icon paths without binding screens to imported JSON. */
+export function getFurnitureTypes(): FurnitureType[] { return furnitureTypes as FurnitureType[]; }
+
+/** Builds a usable starting furniture layout by converting the supplied example layout. */
+export function getInitialFurniture(floorName: string): FurnitureItem[] {
+  const layout = defaultLayout as Record<string, any>;
+  return Object.values(layout[floorName] ?? {}).map((item: any) => {
+    // Some legacy layout records omit furniture type; use a standard table as a safe visual fallback.
+    const requestedTypeId = Number(item.ftype) || 1;
+    const definition = getFurnitureTypes().find((type) => type.ftype === requestedTypeId);
+    const typeId = definition ? requestedTypeId : 1;
+    return {
+      id: `f-${item.fid}`, x: Number(item.x), y: Number(item.y), typeId,
+      seats: Array.from({ length: Number(item.num_seats ?? definition?.seats ?? 1) }, () => ({ occupied: false, activity: [] })),
+      whiteboard: [],
+    };
+  });
+}
+
+/** Reads saved surveys and safely falls back to an empty list if browser storage is unavailable. */
+export function getSavedSurveys(): Survey[] {
+  try { return JSON.parse(localStorage.getItem(SAVED_SURVEYS_KEY) ?? '[]') as Survey[]; } catch { return []; }
+}
+
+/** Stores one completed floor survey, replacing an existing copy with the same ID. */
+export function saveSurvey(survey: Survey): Survey[] {
+  const surveys = getSavedSurveys().filter((saved) => saved.id !== survey.id);
+  surveys.unshift(survey);
+  localStorage.setItem(SAVED_SURVEYS_KEY, JSON.stringify(surveys));
+  return surveys;
+}
+
+/** Imports surveys exported by this application and ignores records with an incompatible shape. */
+export function importSurveys(jsonText: string): Survey[] {
+  const decoded: unknown = JSON.parse(jsonText);
+  const candidates = Array.isArray(decoded) ? decoded : [decoded];
+  const incoming = candidates.filter((value): value is Survey => {
+    if (!value || typeof value !== 'object') return false;
+    const record = value as Partial<Survey>;
+    return typeof record.id === 'string' && typeof record.title === 'string' &&
+      typeof record.surveyor === 'string' && typeof record.floorName === 'string' &&
+      Array.isArray(record.furniture);
+  });
+  const merged = [...incoming, ...getSavedSurveys().filter((saved) => !incoming.some((item) => item.id === saved.id))];
+  localStorage.setItem(SAVED_SURVEYS_KEY, JSON.stringify(merged));
+  return merged;
+}
+
+/** Reads optional custom floor layouts without coupling the app to a particular storage provider. */
+export function getSavedLayouts(): Record<string, FurnitureItem[]> {
+  try { return JSON.parse(localStorage.getItem(SAVED_LAYOUTS_KEY) ?? '{}') as Record<string, FurnitureItem[]>; } catch { return {}; }
+}
+
+/** Persists a floor layout independently so changing its storage does not affect survey screens. */
+export function saveLayout(floorName: string, furniture: FurnitureItem[]): void {
+  const layouts = getSavedLayouts();
+  layouts[floorName] = furniture;
+  localStorage.setItem(SAVED_LAYOUTS_KEY, JSON.stringify(layouts));
+}
+
+/** Creates the default survey data structure for a newly started floor observation. */
+export function createSurvey(surveyor: string, floor: Floor, furniture: FurnitureItem[]): Survey {
+  const now = new Date();
+  return {
+    id: `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: `${floor.name} · ${now.toLocaleDateString()}`,
+    surveyor, createdAt: now.toISOString(), floorId: floor.id, floorName: floor.name,
+    furniture: structuredClone(furniture),
+  };
+}
+
+/** Calculates summary counts consistently for dashboard cards, saved surveys, and analysis. */
+export function summarizeSurvey(survey: Survey) {
+  const seats = survey.furniture.flatMap((item) => item.seats);
+  const occupied = seats.filter((seat) => seat.occupied).length;
+  const roomOccupants = survey.furniture.reduce((sum, item) => sum + Number(item.roomOccupants ?? 0), 0);
+  return { furnitureCount: survey.furniture.length, seats: seats.length, occupied: occupied + roomOccupants, occupancy: seats.length ? Math.round((occupied / seats.length) * 100) : 0 };
+}
+
+/** Triggers a browser download while keeping export mechanics outside screen components. */
+export function downloadSurvey(survey: Survey, format: 'json' | 'csv' = 'json'): void {
+  const rows = survey.furniture.flatMap((item) => item.seats.map((seat, index) => ({
+    survey: survey.title, surveyor: survey.surveyor, floor: survey.floorName, furnitureId: item.id,
+    furniture: getFurnitureTypes().find((type) => type.ftype === item.typeId)?.name ?? 'Furniture',
+    seat: index + 1, occupied: seat.occupied, activities: seat.activity.join('; '),
+  })));
+  const text = format === 'json' ? JSON.stringify(survey, null, 2) : [Object.keys(rows[0] ?? { survey: '', surveyor: '', floor: '', furnitureId: '', furniture: '', seat: '', occupied: '', activities: '' }).join(','), ...rows.map((row) => Object.values(row).map((value) => `"${String(value).replace(/"/g, '""')}"`).join(','))].join('\n');
+  const blob = new Blob([text], { type: format === 'json' ? 'application/json' : 'text/csv' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob); link.download = `${survey.title.replace(/[^a-z0-9]+/gi, '-')}.${format}`;
+  link.click(); URL.revokeObjectURL(link.href);
+}
