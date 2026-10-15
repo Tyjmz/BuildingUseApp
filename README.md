@@ -1,6 +1,6 @@
-# SpaceUse Ionic
+# BuildingUse Ionic
 
-An Ionic React recreation of the attached SpaceUse 2.1 desktop application. The app reuses the supplied Cal Poly Humboldt floorplan SVGs, area polygons, furniture catalog, and example layout.
+An Ionic React recreation of the attached *SpaceUse 2.1 desktop application. The app reuses the supplied Cal Poly Humboldt floorplan SVGs, area polygons, furniture catalog, and example layout.
 
 ## Run it
 
