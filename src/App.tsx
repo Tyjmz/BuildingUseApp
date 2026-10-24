@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
-  IonApp, IonButton, IonContent, IonHeader, IonInput, IonModal, IonPage,
+  IonAlert, IonApp, IonButton, IonContent, IonHeader, IonInput, IonModal, IonPage,
   IonSelect, IonSelectOption, IonTitle, IonToolbar,
 } from '@ionic/react';
 import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, peopleOutline, saveOutline, searchOutline } from 'ionicons/icons';
@@ -34,8 +34,15 @@ export default function App() {
   const [analysisIds, setAnalysisIds] = useState<string[]>([]);
   const [layoutType, setLayoutType] = useState(1);
   const [notice, setNotice] = useState('');
+  const [pendingFloorId, setPendingFloorId] = useState<number | null>(null);
 
   const floor = floors.find((candidate) => candidate.id === floorId) ?? floors[0];
+  const today = new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).toUpperCase();
   const regions = useMemo(() => getRegions(floor?.name ?? ''), [floor]);
   const selectedFurnitureItems = furniture.filter((item) => selectedFurnitureIds.includes(item.id));
   const selectedFurniture = selectedFurnitureItems.length === 1 ? selectedFurnitureItems[0] : null;
@@ -61,15 +68,45 @@ export default function App() {
     setScreen('survey');
   }
 
-  /** Saves the current floor survey locally, refreshes dashboard data, then returns home. */
-  function finishSurvey() {
+  /** Saves the active survey locally and refreshes dashboard data. */
+  function persistActiveSurvey() {
     if (!activeSurvey) return;
     const completed = { ...activeSurvey, furniture: structuredClone(furniture) };
     const updated = saveSurvey(completed);
     setSurveys(updated);
     setActiveSurvey(completed);
     setNotice('Survey saved to this device');
+  }
+
+  /** Saves the current floor survey locally, then returns home. */
+  function finishSurvey() {
+    if (!activeSurvey) return;
+    persistActiveSurvey();
     setScreen('home');
+  }
+
+  function switchFloor(nextFloorId: number) {
+    const nextFloor = floors.find((item) => item.id === nextFloorId) ?? floors[0];
+    setFloorId(nextFloor.id);
+    setSelectedFurnitureIds([]);
+    setSelectedRegion(undefined);
+    if (screen === 'survey') {
+      const nextFurniture = getSavedLayouts()[nextFloor.name] ?? getInitialFurniture(nextFloor.name);
+      const nextSurvey = createSurvey(surveyor, nextFloor, nextFurniture);
+      setActiveSurvey(nextSurvey);
+      setFurniture(nextSurvey.furniture);
+    } else {
+      setFurniture(getSavedLayouts()[nextFloor.name] ?? getInitialFurniture(nextFloor.name));
+    }
+  }
+
+  function requestFloorChange(nextFloorId: number) {
+    if (nextFloorId === floorId) return;
+    if (screen === 'survey' && activeSurvey) {
+      setPendingFloorId(nextFloorId);
+      return;
+    }
+    switchFloor(nextFloorId);
   }
 
   /** Applies an edit to one furniture item without mutating the state held by the map. */
@@ -182,7 +219,7 @@ export default function App() {
             <div className="brand">
               <img src="/assets/logo.svg" alt="Cal Poly Humboldt" />
               <span>
-                SPACE<span>USE</span>
+                Building<span>UseAnalyizer</span>
               </span>
             </div>
             {screen !== 'login' && (
@@ -299,7 +336,7 @@ export default function App() {
                     <div className="form-icon">
                       <IonIcon icon={peopleOutline} />
                     </div>
-                    <div className="eyebrow">WELCOME TO SPACEUSE</div>
+                    <div className="eyebrow">WELCOME TO BUILDINGUSEANALYIZER</div>
                     <h2>Let’s get started</h2>
                     <p>Enter your name to set up this survey session.</p>
                     <label>
@@ -336,14 +373,15 @@ export default function App() {
   <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow">WEDNESDAY, OCTOBER 7, 2026</div>
+        <div className="eyebrow">{today}</div>
         <h1>
           Good afternoon, {surveyor.split(' ')[0]} <span className="wave">✳</span>
         </h1>
         <p>Ready to see how your spaces are being used?</p>
       </div>
       <div className="header-date">
-        Your workspace <strong>SpaceUse 2.1</strong>
+        Your workspace {/* Replace with the user's building name when available. */}
+        <strong>Cal Poly Humboldt Library</strong>
       </div>
     </div>
 
@@ -466,7 +504,7 @@ export default function App() {
 
 {(screen === 'survey' || screen === 'layout') && <>
               <div className="page-heading compact"><div><button className="back-link" onClick={() => setScreen('home')}><IonIcon icon={arrowBackOutline}/> Back to overview</button><div className="eyebrow">{screen === 'survey' ? 'FIELD OBSERVATION' : 'SPACE PLANNING'}</div><h1>{screen === 'survey' ? 'New survey' : 'Layout builder'}</h1><p>{screen === 'survey' ? 'Choose a floor, then select a space or furniture to record activity.' : 'Tap on the map to add furniture to the floor plan.'}</p></div><div className="heading-actions">{screen === 'survey' && <IonButton fill="outline" onClick={finishSurvey} disabled={!activeSurvey}><IonIcon slot="start" icon={saveOutline}/> Save survey</IonButton>}{screen === 'layout' && <IonButton onClick={persistLayout}><IonIcon slot="start" icon={saveOutline}/> Save layout</IonButton>}</div></div>
-              <div className="survey-workspace"><section className="map-panel"><div className="map-toolbar"><div><strong>Floor plan</strong><span className="live-tag"><i/> {screen === 'survey' ? 'Live survey' : 'Editing layout'}</span></div><IonSelect value={floorId} aria-label="Choose floor" onIonChange={(event) => { const nextFloor = Number(event.detail.value); const nextFloorData = floors.find((item) => item.id === nextFloor) ?? floors[0]; setFloorId(nextFloor); setSelectedFurnitureIds([]); setSelectedRegion(undefined); if (screen === 'survey') { const nextFurniture = getSavedLayouts()[nextFloorData.name] ?? getInitialFurniture(nextFloorData.name); const nextSurvey = createSurvey(surveyor, nextFloorData, nextFurniture); setActiveSurvey(nextSurvey); setFurniture(nextSurvey.furniture); } else setFurniture(getSavedLayouts()[nextFloorData.name] ?? getInitialFurniture(nextFloorData.name)); }} interface="popover">{floors.map((option) => <IonSelectOption key={option.id} value={option.id}>{option.name}</IonSelectOption>)}</IonSelect></div>
+              <div className="survey-workspace"><section className="map-panel"><div className="map-toolbar"><div><strong>Floor plan</strong><span className="live-tag"><i/> {screen === 'survey' ? 'Live survey' : 'Editing layout'}</span></div><IonSelect value={floorId} aria-label="Choose floor" onIonChange={(event) => requestFloorChange(Number(event.detail.value))} interface="popover">{floors.map((option) => <IonSelectOption key={option.id} value={option.id}>{option.name}</IonSelectOption>)}</IonSelect></div>
                 <FloorMap floorName={floor.name} regions={regions} furniture={furniture} types={furnitureTypes} selectedRegion={selectedRegion} selectedFurnitureIds={selectedFurnitureIds} editMode={screen === 'layout'} onRegionSelect={(region) => { setSelectedRegion(region.id); setSelectedFurnitureIds([]); }} onSelectionChange={(ids) => { setSelectedFurnitureIds(ids); if (ids.length) setSelectedRegion(undefined); }} onMapPlace={addFurnitureAt} onFurnitureMove={moveSelectedFurniture}/>
                 <div className="map-foot"><span><i className="legend-region"/> Space areas <b>{regions.length}</b></span><span><i className="legend-furniture"/> Furniture <b>{furniture.length}</b></span><span><i className="legend-occupancy"/> Occupied <b>{furniture.reduce((sum, item) => sum + item.seats.filter((seat) => seat.occupied).length, 0)}</b></span></div>
               </section>
@@ -502,7 +540,32 @@ export default function App() {
             </>}
           </main>
         </div>
-      </IonContent>
+        </IonContent>
+        <IonAlert
+          isOpen={pendingFloorId !== null}
+          header="Switch floors?"
+          message="Save this floor's survey before switching, discard it, or cancel to stay on this floor."
+          onDidDismiss={() => setPendingFloorId(null)}
+          buttons={[
+            {
+              text: 'Save',
+              handler: () => {
+                if (pendingFloorId !== null) {
+                  persistActiveSurvey();
+                  switchFloor(pendingFloorId);
+                }
+              },
+            },
+            {
+              text: 'Discard',
+              role: 'destructive',
+              handler: () => {
+                if (pendingFloorId !== null) switchFloor(pendingFloorId);
+              },
+            },
+            { text: 'Cancel', role: 'cancel' },
+          ]}
+        />
 <SurveyModal
   survey={selectedSaved}
   onClose={() => setSelectedSaved(null)}
