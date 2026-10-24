@@ -14,6 +14,19 @@ export type FurnitureType = { ftype: number; name: string; seats: number; image:
 const SAVED_SURVEYS_KEY = 'spaceuse.surveys.v1';
 const SAVED_LAYOUTS_KEY = 'spaceuse.layouts.v1';
 
+function ensureUniqueFurnitureIds(items: FurnitureItem[]): FurnitureItem[] {
+  const usedIds = new Set<string>();
+  return items.map((item, index) => {
+    let id = item.id;
+    let suffix = index + 1;
+    while (usedIds.has(id)) {
+      id = `${item.id}-${suffix++}`;
+    }
+    usedIds.add(id);
+    return id === item.id ? item : { ...item, id };
+  });
+}
+
 /** Returns the supported floors in the order provided by the original application data. */
 export function getFloors(): Floor[] {
   return (floorPlanData as Floor[]).filter((floor) => /^Floor [123]$/.test(floor.name));
@@ -35,7 +48,7 @@ export function getFurnitureTypes(): FurnitureType[] { return furnitureTypes as 
 /** Builds a usable starting furniture layout by converting the supplied example layout. */
 export function getInitialFurniture(floorName: string): FurnitureItem[] {
   const layout = defaultLayout as Record<string, any>;
-  return Object.values(layout[floorName] ?? {}).map((item: any) => {
+  const items = Object.values(layout[floorName] ?? {}).map((item: any) => {
     // Some legacy layout records omit furniture type; use a standard table as a safe visual fallback.
     const requestedTypeId = Number(item.ftype) || 1;
     const definition = getFurnitureTypes().find((type) => type.ftype === requestedTypeId);
@@ -46,6 +59,7 @@ export function getInitialFurniture(floorName: string): FurnitureItem[] {
       whiteboard: [],
     };
   });
+  return ensureUniqueFurnitureIds(items);
 }
 
 /** Reads saved surveys and safely falls back to an empty list if browser storage is unavailable. */
@@ -79,7 +93,10 @@ export function importSurveys(jsonText: string): Survey[] {
 
 /** Reads optional custom floor layouts without coupling the app to a particular storage provider. */
 export function getSavedLayouts(): Record<string, FurnitureItem[]> {
-  try { return JSON.parse(localStorage.getItem(SAVED_LAYOUTS_KEY) ?? '{}') as Record<string, FurnitureItem[]>; } catch { return {}; }
+  try {
+    const layouts = JSON.parse(localStorage.getItem(SAVED_LAYOUTS_KEY) ?? '{}') as Record<string, FurnitureItem[]>;
+    return Object.fromEntries(Object.entries(layouts).map(([floorName, items]) => [floorName, ensureUniqueFurnitureIds(items)]));
+  } catch { return {}; }
 }
 
 /** Persists a floor layout independently so changing its storage does not affect survey screens. */

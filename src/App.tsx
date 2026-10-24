@@ -28,7 +28,7 @@ export default function App() {
   const [floorId, setFloorId] = useState(1);
   const [activeSurvey, setActiveSurvey] = useState<Survey | null>(null);
   const [furniture, setFurniture] = useState<FurnitureItem[]>([]);
-  const [selectedFurniture, setSelectedFurniture] = useState<FurnitureItem | null>(null);
+  const [selectedFurnitureIds, setSelectedFurnitureIds] = useState<string[]>([]);
   const [selectedRegion, setSelectedRegion] = useState<string>();
   const [selectedSaved, setSelectedSaved] = useState<Survey | null>(null);
   const [analysisIds, setAnalysisIds] = useState<string[]>([]);
@@ -37,6 +37,8 @@ export default function App() {
 
   const floor = floors.find((candidate) => candidate.id === floorId) ?? floors[0];
   const regions = useMemo(() => getRegions(floor?.name ?? ''), [floor]);
+  const selectedFurnitureItems = furniture.filter((item) => selectedFurnitureIds.includes(item.id));
+  const selectedFurniture = selectedFurnitureItems.length === 1 ? selectedFurnitureItems[0] : null;
 
   /** Validates and saves the surveyor identity before opening the app dashboard. */
   function submitLogin(event: FormEvent) {
@@ -54,7 +56,7 @@ export default function App() {
     const survey = createSurvey(surveyor, floor, startingFurniture);
     setActiveSurvey(survey);
     setFurniture(survey.furniture);
-    setSelectedFurniture(null);
+    setSelectedFurnitureIds([]);
     setSelectedRegion(undefined);
     setScreen('survey');
   }
@@ -73,7 +75,61 @@ export default function App() {
   /** Applies an edit to one furniture item without mutating the state held by the map. */
   function updateFurniture(itemId: string, updater: (current: FurnitureItem) => FurnitureItem) {
     setFurniture((current) => current.map((item) => item.id === itemId ? updater(item) : item));
-    setSelectedFurniture((current) => current?.id === itemId ? updater(current) : current);
+  }
+
+  function applyToSelectedFurniture(updater: (item: FurnitureItem) => FurnitureItem) {
+    setFurniture((current) => current.map((item) => selectedFurnitureIds.includes(item.id) ? updater(item) : item));
+  }
+
+  function setSelectedOccupancy(occupied: boolean) {
+    applyToSelectedFurniture((item) => ({
+      ...item,
+      seats: item.seats.map((seat) => ({ ...seat, occupied })),
+    }));
+  }
+
+  function setSelectedActivity(activity: string, enabled: boolean) {
+    applyToSelectedFurniture((item) => ({
+      ...item,
+      seats: item.seats.map((seat) => ({
+        ...seat,
+        activity: enabled
+          ? seat.activity.includes(activity) ? seat.activity : [...seat.activity, activity]
+          : seat.activity.filter((entry) => entry !== activity),
+      })),
+    }));
+  }
+
+  function setSelectedWhiteboardActivity(activity: string, enabled: boolean) {
+    applyToSelectedFurniture((item) => ({
+      ...item,
+      whiteboard: enabled
+        ? item.whiteboard.includes(activity) ? item.whiteboard : [...item.whiteboard, activity]
+        : item.whiteboard.filter((entry) => entry !== activity),
+    }));
+  }
+
+  function moveSelectedFurniture(delta: { x: number; y: number }) {
+    setFurniture((current) => {
+      const selectedItems = current.filter((item) => selectedFurnitureIds.includes(item.id));
+      if (!selectedItems.length) return current;
+      const minX = Math.min(...selectedItems.map((item) => item.x));
+      const maxX = Math.max(...selectedItems.map((item) => item.x));
+      const minY = Math.min(...selectedItems.map((item) => item.y));
+      const maxY = Math.max(...selectedItems.map((item) => item.y));
+      const x = Math.max(-minX, Math.min(550 - maxX, delta.x));
+      const y = Math.max(-minY, Math.min(360 - maxY, delta.y));
+      return current.map((item) => selectedFurnitureIds.includes(item.id) ? {
+        ...item,
+        x: item.x + x,
+        y: item.y + y,
+      } : item);
+    });
+  }
+
+  function removeFurniture(itemId: string) {
+    setFurniture((current) => current.filter((item) => item.id !== itemId));
+    setSelectedFurnitureIds((ids) => ids.filter((id) => id !== itemId));
   }
 
   /** Adds furniture at a tapped map coordinate while layout editing is active. */
@@ -164,20 +220,27 @@ export default function App() {
 
             {(screen === 'survey' || screen === 'layout') && <>
               <div className="page-heading compact"><div><button className="back-link" onClick={() => setScreen('home')}><IonIcon icon={arrowBackOutline}/> Back to overview</button><div className="eyebrow">{screen === 'survey' ? 'FIELD OBSERVATION' : 'SPACE PLANNING'}</div><h1>{screen === 'survey' ? 'New survey' : 'Layout builder'}</h1><p>{screen === 'survey' ? 'Choose a floor, then select a space or furniture to record activity.' : 'Tap on the map to add furniture to the floor plan.'}</p></div><div className="heading-actions">{screen === 'survey' && <IonButton fill="outline" onClick={finishSurvey} disabled={!activeSurvey}><IonIcon slot="start" icon={saveOutline}/> Save survey</IonButton>}{screen === 'layout' && <IonButton onClick={persistLayout}><IonIcon slot="start" icon={saveOutline}/> Save layout</IonButton>}</div></div>
-              <div className="survey-workspace"><section className="map-panel"><div className="map-toolbar"><div><strong>Floor plan</strong><span className="live-tag"><i/> {screen === 'survey' ? 'Live survey' : 'Editing layout'}</span></div><IonSelect value={floorId} aria-label="Choose floor" onIonChange={(event) => { const nextFloor = Number(event.detail.value); const nextFloorData = floors.find((item) => item.id === nextFloor) ?? floors[0]; setFloorId(nextFloor); if (screen === 'survey') { const nextFurniture = getSavedLayouts()[nextFloorData.name] ?? getInitialFurniture(nextFloorData.name); const nextSurvey = createSurvey(surveyor, nextFloorData, nextFurniture); setActiveSurvey(nextSurvey); setFurniture(nextSurvey.furniture); } else setFurniture(getSavedLayouts()[nextFloorData.name] ?? getInitialFurniture(nextFloorData.name)); }} interface="popover">{floors.map((option) => <IonSelectOption key={option.id} value={option.id}>{option.name}</IonSelectOption>)}</IonSelect></div>
-                <FloorMap floorName={floor.name} regions={regions} furniture={furniture} types={furnitureTypes} selectedRegion={selectedRegion} selectedFurniture={selectedFurniture?.id} editMode={screen === 'layout'} onRegionSelect={(region) => { setSelectedRegion(region.id); setSelectedFurniture(null); }} onFurnitureSelect={(item) => screen === 'layout' ? setFurniture((list) => list.filter((entry) => entry.id !== item.id)) : setSelectedFurniture(item)} onMapPlace={addFurnitureAt}/>
+              <div className="survey-workspace"><section className="map-panel"><div className="map-toolbar"><div><strong>Floor plan</strong><span className="live-tag"><i/> {screen === 'survey' ? 'Live survey' : 'Editing layout'}</span></div><IonSelect value={floorId} aria-label="Choose floor" onIonChange={(event) => { const nextFloor = Number(event.detail.value); const nextFloorData = floors.find((item) => item.id === nextFloor) ?? floors[0]; setFloorId(nextFloor); setSelectedFurnitureIds([]); setSelectedRegion(undefined); if (screen === 'survey') { const nextFurniture = getSavedLayouts()[nextFloorData.name] ?? getInitialFurniture(nextFloorData.name); const nextSurvey = createSurvey(surveyor, nextFloorData, nextFurniture); setActiveSurvey(nextSurvey); setFurniture(nextSurvey.furniture); } else setFurniture(getSavedLayouts()[nextFloorData.name] ?? getInitialFurniture(nextFloorData.name)); }} interface="popover">{floors.map((option) => <IonSelectOption key={option.id} value={option.id}>{option.name}</IonSelectOption>)}</IonSelect></div>
+                <FloorMap floorName={floor.name} regions={regions} furniture={furniture} types={furnitureTypes} selectedRegion={selectedRegion} selectedFurnitureIds={selectedFurnitureIds} editMode={screen === 'layout'} onRegionSelect={(region) => { setSelectedRegion(region.id); setSelectedFurnitureIds([]); }} onSelectionChange={(ids) => { setSelectedFurnitureIds(ids); if (ids.length) setSelectedRegion(undefined); }} onMapPlace={addFurnitureAt} onFurnitureMove={moveSelectedFurniture}/>
                 <div className="map-foot"><span><i className="legend-region"/> Space areas <b>{regions.length}</b></span><span><i className="legend-furniture"/> Furniture <b>{furniture.length}</b></span><span><i className="legend-occupancy"/> Occupied <b>{furniture.reduce((sum, item) => sum + item.seats.filter((seat) => seat.occupied).length, 0)}</b></span></div>
               </section>
               <aside className="detail-panel">{screen === 'layout' ? <>
-                <div className="panel-head"><div className="eyebrow">LAYOUT EDITOR</div><h2>Place furniture</h2><p>Select a furniture type, then tap a spot on the floor plan.</p></div>
+                <div className="panel-head"><div className="eyebrow">LAYOUT EDITOR</div><h2>Place furniture</h2><p>Select a furniture type, then tap a spot on the floor plan. Select markers, then drag one to move the group.</p></div>
                 <label className="field-label">Furniture type<IonSelect value={layoutType} onIonChange={(event) => setLayoutType(Number(event.detail.value))} interface="popover">{furnitureTypes.map((type) => <IonSelectOption value={type.ftype} key={type.ftype}>{type.name} · {type.seats} seats</IonSelectOption>)}</IonSelect></label>
-                <div className="layout-tip">Tap anywhere inside the map to place the selected furniture. Tap a marker to remove it.</div>
-                <div className="placed-list"><strong>Placed furniture <span>{furniture.length}</span></strong>{furniture.slice(-5).reverse().map((item) => <div key={item.id} className="placed-item"><span className="tiny-chair"><IonIcon icon={chairIcon}/></span><span>{furnitureTypes.find((type) => type.ftype === item.typeId)?.name ?? 'Furniture'}</span><button onClick={() => setFurniture((list) => list.filter((entry) => entry.id !== item.id))}>Remove</button></div>)}</div>
+                <div className="layout-tip">Drag on an empty area to box-select. Click markers to add or remove them from the selection. Drag a selected marker to move all selected furniture; tap an empty spot to place new furniture.</div>
+                {selectedFurnitureIds.length > 0 && <div className="selection-toolbar"><strong>{selectedFurnitureIds.length} selected</strong><button onClick={() => setSelectedFurnitureIds([])}>Clear selection</button></div>}
+                <div className="placed-list"><strong>Placed furniture <span>{furniture.length}</span></strong>{furniture.slice(-5).reverse().map((item) => <div key={item.id} className="placed-item"><span className="tiny-chair"><IonIcon icon={chairIcon}/></span><span>{furnitureTypes.find((type) => type.ftype === item.typeId)?.name ?? 'Furniture'}</span><button onClick={() => removeFurniture(item.id)}>Remove</button></div>)}</div>
               </> : <>
-                <div className="panel-head"><div className="eyebrow">OBSERVATION DETAILS</div><h2>{selectedFurniture ? furnitureTypes.find((type) => type.ftype === selectedFurniture.typeId)?.name : selectedRegion ? regions.find((region) => region.id === selectedRegion)?.name : 'Select a space'}</h2><p>{selectedFurniture ? `Record who is using this furniture and what they are doing.` : selectedRegion ? `${regions.find((region) => region.id === selectedRegion)?.room ?? ''} · Tap a furniture marker to record occupancy.` : 'Choose a room or furniture marker on the floor plan to begin.'}</p></div>
+                <div className="panel-head"><div className="eyebrow">OBSERVATION DETAILS</div><h2>{selectedFurnitureIds.length > 1 ? `${selectedFurnitureIds.length} furniture pieces selected` : selectedFurniture ? furnitureTypes.find((type) => type.ftype === selectedFurniture.typeId)?.name : selectedRegion ? regions.find((region) => region.id === selectedRegion)?.name : 'Select a space'}</h2><p>{selectedFurnitureIds.length > 1 ? 'Apply the same occupancy, activity, or whiteboard updates to all selected furniture.' : selectedFurniture ? `Record who is using this furniture and what they are doing.` : selectedRegion ? `${regions.find((region) => region.id === selectedRegion)?.room ?? ''} · Tap a furniture marker to record occupancy.` : 'Click furniture markers to select several, or drag over the map to box-select.'}</p></div>
                 {selectedRegion && !selectedFurniture && <div className="region-card"><span className="region-dot"/><div><strong>{regions.find((region) => region.id === selectedRegion)?.name}</strong><small>{regions.find((region) => region.id === selectedRegion)?.room}</small></div></div>}
+                {selectedFurnitureIds.length > 1 && <div className="batch-editor">
+                  <div className="batch-group"><strong>Seat occupancy</strong><div className="batch-buttons"><button onClick={() => setSelectedOccupancy(true)}>Mark occupied</button><button onClick={() => setSelectedOccupancy(false)}>Mark unoccupied</button></div></div>
+                  <div className="batch-group"><strong>Activities on all seats</strong>{ACTIVITIES.map((activity) => <div className="batch-row" key={activity}><span>{activity}</span><div className="batch-buttons"><button onClick={() => setSelectedActivity(activity, true)}>Add</button><button onClick={() => setSelectedActivity(activity, false)}>Remove</button></div></div>)}</div>
+                  <div className="batch-group"><strong>Whiteboard use</strong>{BOARD_ACTIVITIES.map((activity) => <div className="batch-row" key={activity}><span>{activity}</span><div className="batch-buttons"><button onClick={() => setSelectedWhiteboardActivity(activity, true)}>Add</button><button onClick={() => setSelectedWhiteboardActivity(activity, false)}>Remove</button></div></div>)}</div>
+                  <button className="clear-selection" onClick={() => setSelectedFurnitureIds([])}>Clear selection</button>
+                </div>}
                 {selectedFurniture && <FurnitureEditor item={selectedFurniture} types={furnitureTypes} onUpdate={(updater) => updateFurniture(selectedFurniture.id, updater)}/>}
-                {!selectedFurniture && !selectedRegion && <div className="instruction-card"><div>↖</div><strong>Choose a room</strong><p>Tap a highlighted area to see its details, or choose a furniture marker to record its current use.</p></div>}
+                {!selectedFurniture && selectedFurnitureIds.length === 0 && !selectedRegion && <div className="instruction-card"><div>↖</div><strong>Choose furniture</strong><p>Click markers to select multiple furniture pieces, or drag across the floor map to box-select them.</p></div>}
               </>}
               <div className="panel-footer"><span><i className="privacy-dot"/> Changes are saved when you finish.</span></div>
               </aside></div>
