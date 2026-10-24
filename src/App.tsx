@@ -510,6 +510,7 @@ export default function App() {
 />
 </IonPage>
 </IonApp>;
+}
 
 // Icon constant
 const chairIcon = gridOutline;
@@ -814,4 +815,3 @@ function SurveyRow({
     </div>
   );
  }
-  }
