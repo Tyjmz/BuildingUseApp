@@ -3,7 +3,7 @@
  * Supports box selection and group movement in layout edit mode.
  */
 import { useRef, useState } from 'react';
-import type { PointerEvent } from 'react';
+import type { KeyboardEvent, PointerEvent } from 'react';
 import type { FurnitureItem, FurnitureType, Region } from '../services/spaceUseService';
 
 type Props = {
@@ -13,11 +13,15 @@ type Props = {
   types: FurnitureType[];
   selectedRegion?: string;
   selectedFurnitureIds: string[];
+  activeFurnitureId?: string | null;
+  highlightedFurnitureTypeId?: number | null;
+  addMode?: boolean;
   editMode?: boolean;
   onRegionSelect: (region: Region) => void;
   onSelectionChange: (ids: string[]) => void;
   onMapPlace?: (point: { x: number; y: number }) => void;
   onFurnitureMove?: (delta: { x: number; y: number }) => void;
+  onAddModeToggle?: () => void;
 };
 
 export default function FloorMap(props: Props) {
@@ -42,6 +46,12 @@ export default function FloorMap(props: Props) {
     const x = ((event.clientX - bounds.left) / bounds.width) * 550;
     const y = ((event.clientY - bounds.top) / bounds.height) * 360;
     return { x, y, floorY: 360 - y };
+  };
+
+  const handleAddModeKeyDown = (event: KeyboardEvent<SVGGElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    props.onAddModeToggle?.();
   };
 
   const beginGesture = (
@@ -70,7 +80,12 @@ export default function FloorMap(props: Props) {
     const target = event.target;
     const region = target instanceof Element ? target.closest('.region-shape') : null;
     if (target !== event.currentTarget && !region) return;
-    beginGesture(event, 'background', undefined, region?.getAttribute('data-region-id') ?? undefined);
+    beginGesture(
+      event,
+      'background',
+      undefined,
+      props.editMode ? undefined : region?.getAttribute('data-region-id') ?? undefined,
+    );
   };
 
   const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
@@ -108,7 +123,9 @@ export default function FloorMap(props: Props) {
       } else if (gesture.regionId) {
         const region = props.regions.find((item) => item.id === gesture.regionId);
         if (region) props.onRegionSelect(region);
-      } else if (props.editMode && props.onMapPlace) {
+      } else if (props.editMode && props.selectedFurnitureIds.length > 0) {
+        props.onSelectionChange([]);
+      } else if (props.editMode && props.addMode && props.onMapPlace) {
         props.onMapPlace({ x: Math.round(point.x), y: Math.round(point.floorY) });
       } else {
         props.onSelectionChange([]);
@@ -118,10 +135,14 @@ export default function FloorMap(props: Props) {
         x: Math.round(point.x - gesture.start.x),
         y: Math.round(gesture.start.y - point.y),
       });
+    } else if (gesture.kind === 'move' && gesture.furnitureId) {
+      props.onSelectionChange([gesture.furnitureId]);
     } else if (gesture.kind === 'marker' && gesture.furnitureId) {
-      const nextIds = props.selectedFurnitureIds.includes(gesture.furnitureId)
-        ? props.selectedFurnitureIds.filter((id) => id !== gesture.furnitureId)
-        : [...props.selectedFurnitureIds, gesture.furnitureId];
+      const nextIds = props.editMode
+        ? [gesture.furnitureId]
+        : props.selectedFurnitureIds.includes(gesture.furnitureId)
+          ? props.selectedFurnitureIds.filter((id) => id !== gesture.furnitureId)
+          : [...props.selectedFurnitureIds, gesture.furnitureId];
       props.onSelectionChange(nextIds);
     }
 
@@ -160,7 +181,7 @@ export default function FloorMap(props: Props) {
             className={`region-shape ${props.selectedRegion === region.id ? 'region-selected' : ''}`}
             onClick={(event) => {
               event.stopPropagation();
-              props.onRegionSelect(region);
+              if (!props.editMode) props.onRegionSelect(region);
             }}
           />
         ))}
@@ -171,7 +192,7 @@ export default function FloorMap(props: Props) {
           return (
             <g
               key={item.id}
-              className={`furniture-marker ${props.selectedFurnitureIds.includes(item.id) ? 'marker-selected' : ''}`}
+              className={`furniture-marker ${props.selectedFurnitureIds.includes(item.id) ? 'marker-selected' : ''} ${props.activeFurnitureId === item.id ? 'marker-detail-active' : ''} ${props.highlightedFurnitureTypeId === item.typeId ? 'marker-type-highlighted' : ''}`}
               transform={`translate(${item.x + (dragDelta && props.selectedFurnitureIds.includes(item.id) ? dragDelta.x : 0)} ${360 - item.y - (dragDelta && props.selectedFurnitureIds.includes(item.id) ? dragDelta.y : 0)})`}
               onPointerDown={(event) => beginGesture(
                 event,
@@ -179,6 +200,8 @@ export default function FloorMap(props: Props) {
                 item.id,
               )}
             >
+              {props.highlightedFurnitureTypeId === item.typeId && <circle className="marker-type-halo" r="15" />}
+              {props.activeFurnitureId === item.id && <circle className="marker-detail-halo" r="14" />}
               <circle r="10" />
               <text y="3.5" textAnchor="middle">{occupiedSeats}</text>
               <title>
@@ -188,7 +211,18 @@ export default function FloorMap(props: Props) {
           );
         })}
         {props.editMode && (
-          <g className="map-edit-hint">
+          <g
+            className="map-edit-hint"
+            role="button"
+            tabIndex={0}
+            aria-label={`Turn furniture add mode ${props.addMode ? 'off' : 'on'}`}
+            aria-pressed={props.addMode ?? false}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onAddModeToggle?.();
+            }}
+            onKeyDown={handleAddModeKeyDown}
+          >
             <circle cx="24" cy="24" r="15" />
             <text x="24" y="30" textAnchor="middle">+</text>
           </g>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   IonAlert, IonApp, IonButton, IonContent, IonHeader, IonInput, IonModal, IonPage,
@@ -28,13 +28,22 @@ export default function App() {
   const [floorId, setFloorId] = useState(1);
   const [activeSurvey, setActiveSurvey] = useState<Survey | null>(null);
   const [furniture, setFurniture] = useState<FurnitureItem[]>([]);
+  const layoutBaselineRef = useRef<FurnitureItem[]>([]);
+  const [highlightedFurnitureTypeId, setHighlightedFurnitureTypeId] = useState<number | null>(null);
   const [selectedFurnitureIds, setSelectedFurnitureIds] = useState<string[]>([]);
+  const selectedFurnitureIdsRef = useRef<string[]>([]);
+  const [expandedFurnitureId, setExpandedFurnitureId] = useState<string | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<string>();
   const [selectedSaved, setSelectedSaved] = useState<Survey | null>(null);
   const [analysisIds, setAnalysisIds] = useState<string[]>([]);
   const [layoutType, setLayoutType] = useState(1);
+  const [addMode, setAddMode] = useState(false);
   const [notice, setNotice] = useState('');
   const [pendingFloorId, setPendingFloorId] = useState<number | null>(null);
+  const [pendingLayoutAction, setPendingLayoutAction] = useState<(() => void) | null>(null);
+  const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
+  const pendingDeleteIdsRef = useRef<string[]>([]);
+  const [pendingDeleteCount, setPendingDeleteCount] = useState(0);
 
   const floor = floors.find((candidate) => candidate.id === floorId) ?? floors[0];
   const today = new Date().toLocaleDateString('en-US', {
@@ -46,6 +55,13 @@ export default function App() {
   const regions = useMemo(() => getRegions(floor?.name ?? ''), [floor]);
   const selectedFurnitureItems = furniture.filter((item) => selectedFurnitureIds.includes(item.id));
   const selectedFurniture = selectedFurnitureItems.length === 1 ? selectedFurnitureItems[0] : null;
+  const layoutDetailsFurniture = selectedFurniture ?? selectedFurnitureItems.find((item) => item.id === expandedFurnitureId);
+
+  function updateFurnitureSelection(ids: string[]) {
+    selectedFurnitureIdsRef.current = ids;
+    setSelectedFurnitureIds(ids);
+    setExpandedFurnitureId(null);
+  }
 
   /** Validates and saves the surveyor identity before opening the app dashboard. */
   function submitLogin(event: FormEvent) {
@@ -56,6 +72,26 @@ export default function App() {
     setScreen('home');
   }
 
+  function hasUnsavedLayoutChanges() {
+    return JSON.stringify(furniture) !== JSON.stringify(layoutBaselineRef.current);
+  }
+
+  function requestLayoutAction(action: () => void) {
+    if (screen === 'layout' && hasUnsavedLayoutChanges()) {
+      setPendingLayoutAction(() => action);
+      return;
+    }
+    action();
+  }
+
+  function completeLayoutAction(saveChanges: boolean) {
+    const action = pendingLayoutAction;
+    if (!action) return;
+    if (saveChanges) persistLayout();
+    action();
+    setPendingLayoutAction(null);
+  }
+
   /** Creates a new observation using the saved floor layout or the supplied starter layout. */
   function startSurvey() {
     const savedLayout = getSavedLayouts()[floor.name];
@@ -63,9 +99,17 @@ export default function App() {
     const survey = createSurvey(surveyor, floor, startingFurniture);
     setActiveSurvey(survey);
     setFurniture(survey.furniture);
-    setSelectedFurnitureIds([]);
+    updateFurnitureSelection([]);
     setSelectedRegion(undefined);
     setScreen('survey');
+  }
+
+  function startLayout() {
+    const layout = getSavedLayouts()[floor.name] ?? getInitialFurniture(floor.name);
+    layoutBaselineRef.current = structuredClone(layout);
+    setFurniture(layout);
+    setAddMode(false);
+    setScreen('layout');
   }
 
   /** Saves the active survey locally and refreshes dashboard data. */
@@ -88,7 +132,9 @@ export default function App() {
   function switchFloor(nextFloorId: number) {
     const nextFloor = floors.find((item) => item.id === nextFloorId) ?? floors[0];
     setFloorId(nextFloor.id);
-    setSelectedFurnitureIds([]);
+    setHighlightedFurnitureTypeId(null);
+    setAddMode(false);
+    updateFurnitureSelection([]);
     setSelectedRegion(undefined);
     if (screen === 'survey') {
       const nextFurniture = getSavedLayouts()[nextFloor.name] ?? getInitialFurniture(nextFloor.name);
@@ -96,12 +142,18 @@ export default function App() {
       setActiveSurvey(nextSurvey);
       setFurniture(nextSurvey.furniture);
     } else {
-      setFurniture(getSavedLayouts()[nextFloor.name] ?? getInitialFurniture(nextFloor.name));
+      const nextFurniture = getSavedLayouts()[nextFloor.name] ?? getInitialFurniture(nextFloor.name);
+      layoutBaselineRef.current = structuredClone(nextFurniture);
+      setFurniture(nextFurniture);
     }
   }
 
   function requestFloorChange(nextFloorId: number) {
     if (nextFloorId === floorId) return;
+    if (screen === 'layout') {
+      requestLayoutAction(() => switchFloor(nextFloorId));
+      return;
+    }
     if (screen === 'survey' && activeSurvey) {
       setPendingFloorId(nextFloorId);
       return;
@@ -164,9 +216,35 @@ export default function App() {
     });
   }
 
+  function removeFurnitureItems(itemIds: string[]) {
+    const removedIds = new Set(itemIds);
+    setFurniture((current) => current.filter((item) => !removedIds.has(item.id)));
+    updateFurnitureSelection(selectedFurnitureIdsRef.current.filter((id) => !removedIds.has(id)));
+  }
+
   function removeFurniture(itemId: string) {
-    setFurniture((current) => current.filter((item) => item.id !== itemId));
-    setSelectedFurnitureIds((ids) => ids.filter((id) => id !== itemId));
+    removeFurnitureItems([itemId]);
+  }
+
+  function deleteSelectedFurniture(itemIds: string[]) {
+    if (itemIds.length === 0) return;
+    const selectedIds = new Set(itemIds);
+    setFurniture((current) => current.filter((item) => !selectedIds.has(item.id)));
+    updateFurnitureSelection([]);
+    pendingDeleteIdsRef.current = [];
+    setPendingDeleteCount(0);
+    setConfirmDeleteSelected(false);
+  }
+
+  function requestDeleteSelectedFurniture() {
+    const itemIds = [...selectedFurnitureIdsRef.current];
+    if (itemIds.length > 1) {
+      pendingDeleteIdsRef.current = itemIds;
+      setPendingDeleteCount(itemIds.length);
+      setConfirmDeleteSelected(true);
+    } else {
+      deleteSelectedFurniture(itemIds);
+    }
   }
 
   /** Adds furniture at a tapped map coordinate while layout editing is active. */
@@ -185,6 +263,7 @@ export default function App() {
   /** Saves layout changes for this floor independently from collected survey data. */
   function persistLayout() {
     saveLayout(floor.name, furniture);
+    layoutBaselineRef.current = structuredClone(furniture);
     setNotice(`${floor.name} layout saved`);
   }
 
@@ -232,7 +311,7 @@ export default function App() {
                     .slice(0, 2)}
                 </span>
                 <span>{surveyor}</span>
-                <button aria-label="Sign out" onClick={() => setScreen('login')}>
+                <button aria-label="Sign out" onClick={() => requestLayoutAction(() => setScreen('login'))}>
                   <IonIcon icon={logOutOutline} />
                 </button>
               </div>
@@ -246,44 +325,38 @@ export default function App() {
                 <div className="nav-caption">WORKSPACE</div>
                 <button
                   className={screen === 'home' ? 'nav-active' : ''}
-                  onClick={() => setScreen('home')}
+                  onClick={() => requestLayoutAction(() => setScreen('home'))}
                 >
                   <IonIcon icon={homeOutline} /> Overview
                 </button>
                 <button
                   className={screen === 'survey' ? 'nav-active' : ''}
-                  onClick={() =>
+                  onClick={() => requestLayoutAction(() =>
                     activeSurvey ? setScreen('survey') : startSurvey()
-                  }
+                  )}
                 >
                   <IonIcon icon={layersOutline} /> Active survey
                 </button>
                 <div className="nav-caption nav-caption-spaced">DATA</div>
                 <button
                   className={screen === 'saved' ? 'nav-active' : ''}
-                  onClick={() => {
+                  onClick={() => requestLayoutAction(() => {
                     setSurveys(getSavedSurveys());
                     setScreen('saved');
-                  }}
+                  })}
                 >
                   <IonIcon icon={searchOutline} /> Saved surveys
                 </button>
                 <button
                   className={screen === 'analysis' ? 'nav-active' : ''}
-                  onClick={() => setScreen('analysis')}
+                  onClick={() => requestLayoutAction(() => setScreen('analysis'))}
                 >
                   <IonIcon icon={analyticsOutline} /> Survey analysis
                 </button>
                 <div className="nav-caption nav-caption-spaced">TOOLS</div>
                 <button
                   className={screen === 'layout' ? 'nav-active' : ''}
-                  onClick={() => {
-                    const layout =
-                      getSavedLayouts()[floor.name] ??
-                      getInitialFurniture(floor.name);
-                    setFurniture(layout);
-                    setScreen('layout');
-                  }}
+                  onClick={() => requestLayoutAction(startLayout)}
                 >
                   <IonIcon icon={gridOutline} /> Layout builder
                 </button>
@@ -440,7 +513,7 @@ export default function App() {
         </b>
       </button>
 
-      <button className="tool-card" onClick={() => setScreen('analysis')}>
+      <button className="tool-card" onClick={() => requestLayoutAction(() => setScreen('analysis'))}>
         <span className="tool-icon orange">
           <IonIcon icon={analyticsOutline} />
         </span>
@@ -453,12 +526,7 @@ export default function App() {
 
       <button
         className="tool-card"
-        onClick={() => {
-          setFurniture(
-            getSavedLayouts()[floor.name] ?? getInitialFurniture(floor.name)
-          );
-          setScreen('layout');
-        }}
+        onClick={startLayout}
       >
         <span className="tool-icon purple">
           <IonIcon icon={gridOutline} />
@@ -503,17 +571,58 @@ export default function App() {
 )}
 
 {(screen === 'survey' || screen === 'layout') && <>
-              <div className="page-heading compact"><div><button className="back-link" onClick={() => setScreen('home')}><IonIcon icon={arrowBackOutline}/> Back to overview</button><div className="eyebrow">{screen === 'survey' ? 'FIELD OBSERVATION' : 'SPACE PLANNING'}</div><h1>{screen === 'survey' ? 'New survey' : 'Layout builder'}</h1><p>{screen === 'survey' ? 'Choose a floor, then select a space or furniture to record activity.' : 'Tap on the map to add furniture to the floor plan.'}</p></div><div className="heading-actions">{screen === 'survey' && <IonButton fill="outline" onClick={finishSurvey} disabled={!activeSurvey}><IonIcon slot="start" icon={saveOutline}/> Save survey</IonButton>}{screen === 'layout' && <IonButton onClick={persistLayout}><IonIcon slot="start" icon={saveOutline}/> Save layout</IonButton>}</div></div>
+              <div className="page-heading compact"><div><button className="back-link" onClick={() => requestLayoutAction(() => setScreen('home'))}><IonIcon icon={arrowBackOutline}/> Back to overview</button><div className="eyebrow">{screen === 'survey' ? 'FIELD OBSERVATION' : 'SPACE PLANNING'}</div><h1>{screen === 'survey' ? 'New survey' : 'Layout builder'}</h1><p>{screen === 'survey' ? 'Choose a floor, then select a space or furniture to record activity.' : 'Tap on the map to add furniture to the floor plan.'}</p></div><div className="heading-actions">{screen === 'survey' && <IonButton fill="outline" onClick={finishSurvey} disabled={!activeSurvey}><IonIcon slot="start" icon={saveOutline}/> Save survey</IonButton>}{screen === 'layout' && <IonButton onClick={persistLayout}><IonIcon slot="start" icon={saveOutline}/> Save layout</IonButton>}</div></div>
               <div className="survey-workspace"><section className="map-panel"><div className="map-toolbar"><div><strong>Floor plan</strong><span className="live-tag"><i/> {screen === 'survey' ? 'Live survey' : 'Editing layout'}</span></div><IonSelect value={floorId} aria-label="Choose floor" onIonChange={(event) => requestFloorChange(Number(event.detail.value))} interface="popover">{floors.map((option) => <IonSelectOption key={option.id} value={option.id}>{option.name}</IonSelectOption>)}</IonSelect></div>
-                <FloorMap floorName={floor.name} regions={regions} furniture={furniture} types={furnitureTypes} selectedRegion={selectedRegion} selectedFurnitureIds={selectedFurnitureIds} editMode={screen === 'layout'} onRegionSelect={(region) => { setSelectedRegion(region.id); setSelectedFurnitureIds([]); }} onSelectionChange={(ids) => { setSelectedFurnitureIds(ids); if (ids.length) setSelectedRegion(undefined); }} onMapPlace={addFurnitureAt} onFurnitureMove={moveSelectedFurniture}/>
+                <FloorMap floorName={floor.name} regions={regions} furniture={furniture} types={furnitureTypes} selectedRegion={selectedRegion} selectedFurnitureIds={selectedFurnitureIds} activeFurnitureId={screen === 'layout' ? expandedFurnitureId : null} highlightedFurnitureTypeId={screen === 'layout' ? highlightedFurnitureTypeId : null} addMode={screen === 'layout' && addMode} editMode={screen === 'layout'} onAddModeToggle={() => setAddMode((enabled) => !enabled)} onRegionSelect={(region) => { setSelectedRegion(region.id); updateFurnitureSelection([]); }} onSelectionChange={(ids) => { updateFurnitureSelection(ids); if (ids.length) setSelectedRegion(undefined); }} onMapPlace={addFurnitureAt} onFurnitureMove={moveSelectedFurniture}/>
                 <div className="map-foot"><span><i className="legend-region"/> Space areas <b>{regions.length}</b></span><span><i className="legend-furniture"/> Furniture <b>{furniture.length}</b></span><span><i className="legend-occupancy"/> Occupied <b>{furniture.reduce((sum, item) => sum + item.seats.filter((seat) => seat.occupied).length, 0)}</b></span></div>
               </section>
               <aside className="detail-panel">{screen === 'layout' ? <>
-                <div className="panel-head"><div className="eyebrow">LAYOUT EDITOR</div><h2>Place furniture</h2><p>Select a furniture type, then tap a spot on the floor plan. Select markers, then drag one to move the group.</p></div>
-                <label className="field-label">Furniture type<IonSelect value={layoutType} onIonChange={(event) => setLayoutType(Number(event.detail.value))} interface="popover">{furnitureTypes.map((type) => <IonSelectOption value={type.ftype} key={type.ftype}>{type.name} · {type.seats} seats</IonSelectOption>)}</IonSelect></label>
-                <div className="layout-tip">Drag on an empty area to box-select. Click markers to add or remove them from the selection. Drag a selected marker to move all selected furniture; tap an empty spot to place new furniture.</div>
-                {selectedFurnitureIds.length > 0 && <div className="selection-toolbar"><strong>{selectedFurnitureIds.length} selected</strong><button onClick={() => setSelectedFurnitureIds([])}>Clear selection</button></div>}
-                <div className="placed-list"><strong>Placed furniture <span>{furniture.length}</span></strong>{furniture.slice(-5).reverse().map((item) => <div key={item.id} className="placed-item"><span className="tiny-chair"><IonIcon icon={chairIcon}/></span><span>{furnitureTypes.find((type) => type.ftype === item.typeId)?.name ?? 'Furniture'}</span><button onClick={() => removeFurniture(item.id)}>Remove</button></div>)}</div>
+                <div className="panel-head"><div className="eyebrow">LAYOUT EDITOR</div><h2>Place furniture</h2><p><strong>Add:</strong> Choose a furniture type, then click an empty spot on the map.<br/><strong>Move:</strong> Select furniture and drag it.<br/><strong>Remove:</strong> Select furniture and click <strong>Delete selected</strong>.<br/>Click an empty spot to clear your selection.</p></div>
+                {addMode && <label className="field-label">Furniture type<IonSelect value={layoutType} onIonChange={(event) => setLayoutType(Number(event.detail.value))} interface="popover">{furnitureTypes.map((type) => <IonSelectOption value={type.ftype} key={type.ftype}>{type.name} · {type.seats} seats</IonSelectOption>)}</IonSelect></label>}
+                {selectedFurnitureIds.length > 0 && <div className="selection-toolbar"><strong>{selectedFurnitureIds.length} selected</strong><button onClick={() => updateFurnitureSelection([])}>Clear selection</button></div>}
+                {selectedFurnitureItems.length > 1 && <div className={`furniture-selection-list ${selectedFurnitureItems.length >= 8 ? 'is-scrollable' : ''}`}>
+                  {selectedFurnitureItems.map((item, index) => (
+                    <div className="furniture-selection-row" key={item.id}>
+                      <button
+                        type="button"
+                        className={`furniture-selection-option ${expandedFurnitureId === item.id ? 'is-expanded' : ''}`}
+                        aria-expanded={expandedFurnitureId === item.id}
+                        onClick={() => setExpandedFurnitureId(item.id)}
+                      >
+                        <span>{furnitureTypes.find((type) => type.ftype === item.typeId)?.name ?? 'Furniture'}</span>
+                        <small>{index + 1}</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="furniture-selection-delete"
+                        aria-label={`Delete ${furnitureTypes.find((type) => type.ftype === item.typeId)?.name ?? 'furniture'}`}
+                        onClick={() => removeFurniture(item.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>}
+                {layoutDetailsFurniture && <div className="furniture-details">
+                  <div><strong>Furniture type</strong><span>{furnitureTypes.find((type) => type.ftype === layoutDetailsFurniture.typeId)?.name ?? 'Furniture'}</span></div>
+                  <div><strong>Seats</strong><span>{layoutDetailsFurniture.seats.length}</span></div>
+                  <div><strong>Pieces of this type on floor</strong><span>{furniture.filter((item) => item.typeId === layoutDetailsFurniture.typeId).length}</span></div>
+                </div>}
+                {selectedFurnitureItems.length === 0 && <div className="placed-list"><strong>Placed furniture <span>{furniture.length}</span></strong>{furniture.slice(-5).reverse().map((item) => {
+                  const typeName = furnitureTypes.find((type) => type.ftype === item.typeId)?.name ?? 'Furniture';
+                  const isHighlighted = highlightedFurnitureTypeId === item.typeId;
+                  return <div key={item.id} className="placed-item">
+                    <button
+                      className={`placed-item-type ${isHighlighted ? 'is-highlighted' : ''}`}
+                      aria-pressed={isHighlighted}
+                      onClick={() => setHighlightedFurnitureTypeId((current) => current === item.typeId ? null : item.typeId)}
+                    >
+                      <span className="tiny-chair"><IonIcon icon={chairIcon}/></span>
+                      <span>{typeName}</span>
+                    </button>
+                    <button className="placed-item-delete" onClick={() => removeFurniture(item.id)}>Remove</button>
+                  </div>;
+                })}</div>}
               </> : <>
                 <div className="panel-head"><div className="eyebrow">OBSERVATION DETAILS</div><h2>{selectedFurnitureIds.length > 1 ? `${selectedFurnitureIds.length} furniture pieces selected` : selectedFurniture ? furnitureTypes.find((type) => type.ftype === selectedFurniture.typeId)?.name : selectedRegion ? regions.find((region) => region.id === selectedRegion)?.name : 'Select a space'}</h2><p>{selectedFurnitureIds.length > 1 ? 'Apply the same occupancy, activity, or whiteboard updates to all selected furniture.' : selectedFurniture ? `Record who is using this furniture and what they are doing.` : selectedRegion ? `${regions.find((region) => region.id === selectedRegion)?.room ?? ''} · Tap a furniture marker to record occupancy.` : 'Click furniture markers to select several, or drag over the map to box-select.'}</p></div>
                 {selectedRegion && !selectedFurniture && <div className="region-card"><span className="region-dot"/><div><strong>{regions.find((region) => region.id === selectedRegion)?.name}</strong><small>{regions.find((region) => region.id === selectedRegion)?.room}</small></div></div>}
@@ -521,12 +630,15 @@ export default function App() {
                   <div className="batch-group"><strong>Seat occupancy</strong><div className="batch-buttons"><button onClick={() => setSelectedOccupancy(true)}>Mark occupied</button><button onClick={() => setSelectedOccupancy(false)}>Mark unoccupied</button></div></div>
                   <div className="batch-group"><strong>Activities on all seats</strong>{ACTIVITIES.map((activity) => <div className="batch-row" key={activity}><span>{activity}</span><div className="batch-buttons"><button onClick={() => setSelectedActivity(activity, true)}>Add</button><button onClick={() => setSelectedActivity(activity, false)}>Remove</button></div></div>)}</div>
                   <div className="batch-group"><strong>Whiteboard use</strong>{BOARD_ACTIVITIES.map((activity) => <div className="batch-row" key={activity}><span>{activity}</span><div className="batch-buttons"><button onClick={() => setSelectedWhiteboardActivity(activity, true)}>Add</button><button onClick={() => setSelectedWhiteboardActivity(activity, false)}>Remove</button></div></div>)}</div>
-                  <button className="clear-selection" onClick={() => setSelectedFurnitureIds([])}>Clear selection</button>
+                  <button className="clear-selection" onClick={() => updateFurnitureSelection([])}>Clear selection</button>
                 </div>}
                 {selectedFurniture && <FurnitureEditor item={selectedFurniture} types={furnitureTypes} onUpdate={(updater) => updateFurniture(selectedFurniture.id, updater)}/>}
                 {!selectedFurniture && selectedFurnitureIds.length === 0 && !selectedRegion && <div className="instruction-card"><div>↖</div><strong>Choose furniture</strong><p>Click markers to select multiple furniture pieces, or drag across the floor map to box-select them.</p></div>}
               </>}
-              <div className="panel-footer"><span><i className="privacy-dot"/> Changes are saved when you finish.</span></div>
+              <div className="panel-footer">
+                {screen === 'layout' && selectedFurnitureIds.length > 0 && <button className="delete-selected-button" onClick={requestDeleteSelectedFurniture}>Delete selected</button>}
+                <span><i className="privacy-dot"/> Changes are saved when you finish.</span>
+              </div>
               </aside></div>
             </>}
 
@@ -541,6 +653,17 @@ export default function App() {
           </main>
         </div>
         </IonContent>
+        <IonAlert
+          isOpen={pendingLayoutAction !== null}
+          header="Unsaved layout changes"
+          message="Save your changes before leaving, discard them, or continue editing."
+          onDidDismiss={() => setPendingLayoutAction(null)}
+          buttons={[
+            { text: 'Save changes and leave', handler: () => completeLayoutAction(true) },
+            { text: 'Discard changes and leave', role: 'destructive', handler: () => completeLayoutAction(false) },
+            { text: 'Continue editing', role: 'cancel' },
+          ]}
+        />
         <IonAlert
           isOpen={pendingFloorId !== null}
           header="Switch floors?"
@@ -564,6 +687,20 @@ export default function App() {
               },
             },
             { text: 'Cancel', role: 'cancel' },
+          ]}
+        />
+        <IonAlert
+          isOpen={confirmDeleteSelected}
+          header="Delete selected furniture?"
+          message={`This will permanently remove ${pendingDeleteCount} selected furniture items from the current layout.`}
+          onDidDismiss={() => {
+            pendingDeleteIdsRef.current = [];
+            setPendingDeleteCount(0);
+            setConfirmDeleteSelected(false);
+          }}
+          buttons={[
+            { text: 'Cancel', role: 'cancel' },
+            { text: 'Delete', role: 'destructive', handler: () => deleteSelectedFurniture(pendingDeleteIdsRef.current) },
           ]}
         />
 <SurveyModal
