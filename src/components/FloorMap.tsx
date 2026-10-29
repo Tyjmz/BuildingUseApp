@@ -2,7 +2,7 @@
  * Renders a floor plan with selectable regions and furniture markers.
  * Supports box selection and group movement in layout edit mode.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { FurnitureItem, FurnitureType, Region } from '../services/spaceUseService';
 
@@ -36,6 +36,9 @@ export default function FloorMap(props: Props) {
   } | null>(null);
   const [selectionBox, setSelectionBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [dragDelta, setDragDelta] = useState<{ x: number; y: number } | null>(null);
+  const [zoomRegionId, setZoomRegionId] = useState<string | null>(null);
+
+  useEffect(() => setZoomRegionId(null), [props.floorName]);
 
   const polygonPoints = (region: Region) =>
     region.points.map(({ x, y }) => `${x},${360 - y}`).join(' ');
@@ -47,6 +50,31 @@ export default function FloorMap(props: Props) {
     const y = ((event.clientY - bounds.top) / bounds.height) * 360;
     return { x, y, floorY: 360 - y };
   };
+
+  const pointInRegion = (region: Region, point: { x: number; floorY: number }) => {
+    let inside = false;
+    for (let index = 0, previous = region.points.length - 1; index < region.points.length; previous = index++) {
+      const currentPoint = region.points[index];
+      const previousPoint = region.points[previous];
+      const crossesPoint = (currentPoint.y > point.floorY) !== (previousPoint.y > point.floorY);
+      const crossingX = ((previousPoint.x - currentPoint.x) * (point.floorY - currentPoint.y)) /
+        (previousPoint.y - currentPoint.y) + currentPoint.x;
+      if (crossesPoint && point.x < crossingX) inside = !inside;
+    }
+    return inside;
+  };
+
+  const zoomRegion = props.regions.find((region) => region.id === zoomRegionId);
+  const zoomTransform = zoomRegion
+    ? (() => {
+      const xs = zoomRegion.points.map((point) => point.x);
+      const ys = zoomRegion.points.map((point) => point.y);
+      const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const centerY = 360 - (Math.min(...ys) + Math.max(...ys)) / 2;
+      const scale = 1.35;
+      return `translate(${50 - (centerX * scale / 550) * 100}%, ${50 - (centerY * scale / 360) * 100}%) scale(${scale})`;
+    })()
+    : 'translate(0%, 0%) scale(1)';
 
   const handleAddModeKeyDown = (event: KeyboardEvent<SVGGElement>) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -84,8 +112,15 @@ export default function FloorMap(props: Props) {
       event,
       'background',
       undefined,
-      props.editMode ? undefined : region?.getAttribute('data-region-id') ?? undefined,
+      region?.getAttribute('data-region-id') ?? undefined,
     );
+  };
+
+  const handleMapSurfacePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (zoomRegionId && (target === event.currentTarget || (target instanceof Element && target.classList.contains('floor-image')))) {
+      setZoomRegionId(null);
+    }
   };
 
   const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
@@ -110,6 +145,14 @@ export default function FloorMap(props: Props) {
     const point = getPoint(event);
     gestureRef.current = null;
 
+    if (!gesture.moved) {
+      if (zoomRegionId && zoomRegion) {
+        if (!pointInRegion(zoomRegion, point)) setZoomRegionId(null);
+      } else if (gesture.regionId) {
+        setZoomRegionId(gesture.regionId);
+      }
+    }
+
     if (gesture.kind === 'background') {
       if (gesture.moved) {
         const left = Math.min(gesture.start.x, point.x);
@@ -122,7 +165,7 @@ export default function FloorMap(props: Props) {
         props.onSelectionChange(selectedIds);
       } else if (gesture.regionId) {
         const region = props.regions.find((item) => item.id === gesture.regionId);
-        if (region) props.onRegionSelect(region);
+        if (region && !props.editMode) props.onRegionSelect(region);
       } else if (props.editMode && props.selectedFurnitureIds.length > 0) {
         props.onSelectionChange([]);
       } else if (props.editMode && props.addMode && props.onMapPlace) {
@@ -157,32 +200,29 @@ export default function FloorMap(props: Props) {
   };
 
   return (
-    <div className="floor-map" aria-label={`${props.floorName} floor map`}>
-      <img
-        className="floor-image"
-        src={`/assets/floorplans/libraryfloor${props.floorName.replace('Floor ', '')}.svg`}
-        alt={`${props.floorName} floor plan`}
-      />
-      <svg
-        ref={svgRef}
-        className={`map-overlay ${props.editMode ? 'map-overlay-edit' : ''}`}
-        viewBox="0 0 550 360"
-        role="presentation"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
-      >
+    <div className="floor-map" aria-label={`${props.floorName} floor map`} onPointerDown={handleMapSurfacePointerDown}>
+      <div className="map-viewport" style={{ transform: zoomTransform }}>
+        <img
+          className="floor-image"
+          src={`/assets/floorplans/libraryfloor${props.floorName.replace('Floor ', '')}.svg`}
+          alt={`${props.floorName} floor plan`}
+        />
+        <svg
+          ref={svgRef}
+          className={`map-overlay ${props.editMode ? 'map-overlay-edit' : ''}`}
+          viewBox="0 0 550 360"
+          role="presentation"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+        >
         {props.regions.map((region) => (
           <polygon
             key={region.id}
             data-region-id={region.id}
             points={polygonPoints(region)}
             className={`region-shape ${props.selectedRegion === region.id ? 'region-selected' : ''}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (!props.editMode) props.onRegionSelect(region);
-            }}
           />
         ))}
         {props.furniture.map((item) => {
@@ -236,7 +276,8 @@ export default function FloorMap(props: Props) {
             height={selectionBox.height}
           />
         )}
-      </svg>
+        </svg>
+      </div>
       <div className="map-caption">
         <span><i className="legend-region" /> Survey area</span>
         <span><i className="legend-furniture" /> Furniture</span>
