@@ -870,6 +870,15 @@ ion-select {
   stroke: #fff;
 }
 
+.marker-detail-halo,
+.marker-type-halo {
+  fill: none !important;
+  stroke: #f2c94c !important;
+  stroke-width: 3 !important;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 .selection-box {
   fill: #4d978426;
   stroke: #176b5e;
@@ -884,7 +893,8 @@ ion-select {
 }
 
 .map-edit-hint {
-  pointer-events: none;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .map-edit-hint text {
@@ -1056,6 +1066,87 @@ ion-select {
   display: block;
   margin-top: 4px;
 }
+.furniture-details {
+  margin: 0 17px;
+  padding: 8px 0;
+  border-bottom: 1px solid #edf0ee;
+}
+.furniture-details > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+}
+.furniture-details strong,
+.furniture-details span {
+  font-size: 10px;
+}
+.furniture-details strong {
+  color: #596861;
+}
+.furniture-details span {
+  color: #40514b;
+  text-align: right;
+}
+.furniture-selection-list {
+  display: grid;
+  gap: 5px;
+  margin: 10px 17px;
+}
+.furniture-selection-list.is-scrollable {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.furniture-selection-row {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+}
+.furniture-selection-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 9px;
+  border: 1px solid #e4e8f0;
+  border-radius: 6px;
+  background: #fff;
+  color: #53606d;
+  text-align: left;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.furniture-selection-option:hover {
+  background: #f5f6fa;
+}
+.furniture-selection-option.is-expanded {
+  border-color: #6879a8;
+  background: #edf0f8;
+  color: #35446e;
+  box-shadow: inset 3px 0 #6879a8;
+}
+.furniture-selection-option small {
+  color: #8993a6;
+  font-size: 9px;
+}
+.furniture-selection-delete {
+  width: 30px;
+  border: 1px solid #f0d7d4;
+  border-radius: 6px;
+  background: #fff;
+  color: #b3423c;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.furniture-selection-delete:hover {
+  background: #fff0ef;
+  border-color: #d98781;
+}
 .instruction-card {
   text-align: center;
   padding: 45px 28px;
@@ -1092,8 +1183,27 @@ ion-select {
   padding: 0 14px;
   display: flex;
   align-items: center;
+  gap: 10px;
   color: #97a29d;
   font-size: 9px;
+}
+.panel-footer > span {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.delete-selected-button {
+  height: 25px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: #b83c36;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.delete-selected-button:hover {
+  background: #992e29;
 }
 .privacy-dot {
   display: inline-block;
@@ -1343,7 +1453,29 @@ ion-select {
   place-items: center;
   color: #56907f;
 }
-.placed-item button {
+.placed-item-type {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  flex: 1;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.placed-item-type.is-highlighted {
+  color: #80610d;
+  font-weight: 700;
+}
+.placed-item-type.is-highlighted .tiny-chair {
+  background: #fff2bd;
+  color: #8d6a00;
+}
+.placed-item-delete {
   margin-left: auto;
   background: none;
   border: 0;
