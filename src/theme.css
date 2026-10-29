@@ -802,6 +802,12 @@ ion-select {
   background: #f7f8f5;
   overflow: hidden;
 }
+.map-viewport {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  transition: transform 420ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
 .floor-image {
   position: absolute;
   width: 100%;
