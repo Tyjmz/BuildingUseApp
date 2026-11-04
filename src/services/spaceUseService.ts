@@ -1,3 +1,4 @@
+import { loadPublishedLayout } from './layoutStore.ts';
 import floorPlanData from '../data/floorplans.json';
 import areaData from '../data/areas.json';
 import furnitureTypes from '../data/furniture.json';
@@ -8,7 +9,20 @@ export type Floor = { id: number; name: string; image: string };
 export type Region = { id: string; name: string; room: string; points: { x: number; y: number }[] };
 export type SeatRecord = { occupied: boolean; activity: string[] };
 export type FurnitureItem = { id: string; x: number; y: number; typeId: number; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
-export type Survey = { id: string; title: string; surveyor: string; createdAt: string; floorId: number; floorName: string; furniture: FurnitureItem[] };
+export type Survey = {
+  id: string;
+  title: string;
+  surveyor: string;
+  createdAt: string;
+  floorId: number;
+  floorName: string;
+  furniture: FurnitureItem[];
+
+  // Stage 2: Historical layout snapshot
+  layoutId?: string;
+  layoutVersion?: number;
+  regions?: Region[];
+};
 export type FurnitureType = { ftype: number; name: string; seats: number; image: string };
 
 const SAVED_SURVEYS_KEY = 'spaceuse.surveys.v1';
@@ -138,3 +152,28 @@ export function downloadSurvey(survey: Survey, format: 'json' | 'csv' = 'json'):
   link.href = URL.createObjectURL(blob); link.download = `${survey.title.replace(/[^a-z0-9]+/gi, '-')}.${format}`;
   link.click(); URL.revokeObjectURL(link.href);
 }
+
+
+export function getActiveFloorLayout(floorName: string) {
+  const published = loadPublishedLayout(floorName);
+
+  if (published) {
+    return {
+      layoutId: published.id,
+      layoutVersion: published.version,
+      regions: structuredClone(published.regions),
+      furniture: structuredClone(published.furniture)
+    };
+  }
+
+  return {
+    layoutId: undefined,
+    layoutVersion: undefined,
+    regions: getRegions(floorName),
+    furniture: structuredClone(
+      getSavedLayouts()[floorName] ??
+      getInitialFurniture(floorName)
+    )
+  };
+}
+
