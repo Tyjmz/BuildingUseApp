@@ -1,0 +1,185 @@
+
+/* Layout Builder */
+
+.stage2-editor {
+  background: #fff;
+  border: 1px solid #e7ece9;
+  border-radius: 12px;
+  overflow: hidden;
+  color: #20322f;
+}
+
+.stage2-header {
+  padding: 18px 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #e7ece9;
+}
+
+.stage2-header h2 {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+
+.stage2-header p {
+  font-size: 12px;
+  color: #778580;
+  margin: 0;
+}
+
+.stage2-header span {
+  font-size: 12px;
+  color: #176b5e;
+}
+
+.stage2-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px;
+  border-bottom: 1px solid #e7ece9;
+}
+
+.stage2-editor button {
+  padding: 9px 12px;
+  border: 1px solid #cbdcd3;
+  border-radius: 7px;
+  background: white;
+  color: #176b5e;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.stage2-editor button:hover {
+  background: #eaf4f0;
+}
+
+.stage2-editor button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.stage2-toolbar button[aria-pressed="true"] {
+  background: #176b5e;
+  color: white;
+}
+
+.stage2-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  min-height: 440px;
+}
+
+.stage2-map-wrap {
+  position: relative;
+  min-width: 0;
+  background: #f7f8f5;
+}
+
+.stage2-map-wrap svg {
+  display: block;
+  width: 100%;
+  aspect-ratio: 550 / 360;
+  touch-action: none;
+  user-select: none;
+}
+
+.stage2-region {
+  fill: #4d978420;
+  stroke: #328470;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+
+.stage2-region.selected {
+  fill: #2f8d6b48;
+  stroke: #176b5e;
+  stroke-width: 2.5;
+}
+
+.stage2-furniture {
+  cursor: grab;
+}
+
+.stage2-furniture:active {
+  cursor: grabbing;
+}
+
+.stage2-furniture text {
+  pointer-events: none;
+  fill: #173d37;
+}
+
+.stage2-sidebar {
+  border-left: 1px solid #e7ece9;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stage2-sidebar h3 {
+  margin: 0;
+}
+
+.stage2-sidebar p {
+  font-size: 12px;
+  color: #53615d;
+  margin: 0;
+}
+
+.stage2-sidebar label {
+  font-size: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.stage2-sidebar select {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #cbdcd3;
+  border-radius: 6px;
+}
+
+.stage2-save {
+  margin-top: auto;
+  display: grid;
+  gap: 8px;
+}
+
+.stage2-save button:nth-child(2) {
+  background: #176b5e;
+  color: #fff;
+}
+
+.stage2-editor button.stage2-danger {
+  color: #a12e2e;
+  border-color: #f0caca;
+}
+
+.stage2-draw-actions {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  background: white;
+  border: 1px solid #e7ece9;
+  padding: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .stage2-body {
+    grid-template-columns: 1fr;
+  }
+
+  .stage2-sidebar {
+    border-left: 0;
+    border-top: 1px solid #e7ece9;
+  }
+}

@@ -1,10 +1,14 @@
-/**
- * Renders a floor plan with selectable regions and furniture markers.
- * Supports box selection and group movement in layout edit mode.
- */
-import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, PointerEvent } from 'react';
-import type { FurnitureItem, FurnitureType, Region } from '../services/spaceUseService';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent, WheelEvent } from 'react';
+import type {
+  FurnitureItem,
+  FurnitureType,
+  Region
+} from '../services/spaceUseService';
+
+type Point = { x: number; y: number };
+type View = { x: number; y: number; w: number; h: number };
 
 type Props = {
   floorName: string;
@@ -19,268 +23,625 @@ type Props = {
   editMode?: boolean;
   onRegionSelect: (region: Region) => void;
   onSelectionChange: (ids: string[]) => void;
-  onMapPlace?: (point: { x: number; y: number }) => void;
-  onFurnitureMove?: (delta: { x: number; y: number }) => void;
+  onMapPlace?: (point: Point) => void;
+  onFurnitureMove?: (delta: Point) => void;
   onAddModeToggle?: () => void;
 };
 
+const FULL: View = { x: 0, y: 0, w: 550, h: 360 };
+const MIN_W = 110;
+
+const clamp = (v: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, v));
+
+function constrain(v: View): View {
+  const w = clamp(v.w, MIN_W, FULL.w);
+  const h = w * FULL.h / FULL.w;
+
+  return {
+    x: clamp(v.x, 0, FULL.w - w),
+    y: clamp(v.y, 0, FULL.h - h),
+    w,
+    h
+  };
+}
+
 export default function FloorMap(props: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
-  const gestureRef = useRef<{
-    pointerId: number;
-    kind: 'background' | 'marker' | 'move';
-    start: { x: number; y: number };
-    furnitureId?: string;
+
+  const [view, setView] = useState<View>(FULL);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  const [selectionBox, setSelectionBox] =
+    useState<View | null>(null);
+
+  const [dragDelta, setDragDelta] = useState<Point>({
+    x: 0,
+    y: 0
+  });
+
+  const gesture = useRef<null | {
+    id: number;
+    kind: 'pan' | 'select' | 'move';
+    start: Point;
+    origin: View;
+    screenStart: Point;
+    itemId?: string;
     regionId?: string;
     moved: boolean;
-  } | null>(null);
-  const [selectionBox, setSelectionBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const [dragDelta, setDragDelta] = useState<{ x: number; y: number } | null>(null);
-  const [zoomRegionId, setZoomRegionId] = useState<string | null>(null);
+  }>(null);
 
-  useEffect(() => setZoomRegionId(null), [props.floorName]);
+  const touches = useRef(new Map<number, Point>());
 
-  const polygonPoints = (region: Region) =>
-    region.points.map(({ x, y }) => `${x},${360 - y}`).join(' ');
+  const pinch = useRef<null | {
+    distance: number;
+    view: View;
+    center: Point;
+  }>(null);
 
-  const getPoint = (event: PointerEvent<SVGElement>) => {
-    const bounds = svgRef.current?.getBoundingClientRect();
-    if (!bounds) return { x: 0, y: 0, floorY: 360 };
-    const x = ((event.clientX - bounds.left) / bounds.width) * 550;
-    const y = ((event.clientY - bounds.top) / bounds.height) * 360;
-    return { x, y, floorY: 360 - y };
-  };
+  useEffect(() => {
+    setView(FULL);
+    gesture.current = null;
+    touches.current.clear();
+    pinch.current = null;
+  }, [props.floorName]);
 
-  const pointInRegion = (region: Region, point: { x: number; floorY: number }) => {
-    let inside = false;
-    for (let index = 0, previous = region.points.length - 1; index < region.points.length; previous = index++) {
-      const currentPoint = region.points[index];
-      const previousPoint = region.points[previous];
-      const crossesPoint = (currentPoint.y > point.floorY) !== (previousPoint.y > point.floorY);
-      const crossingX = ((previousPoint.x - currentPoint.x) * (point.floorY - currentPoint.y)) /
-        (previousPoint.y - currentPoint.y) + currentPoint.x;
-      if (crossesPoint && point.x < crossingX) inside = !inside;
-    }
-    return inside;
-  };
+  // Convert screen coordinates to SVG floor coordinates.
+  function point(clientX: number, clientY: number): Point {
+    const svg = svgRef.current;
 
-  const zoomRegion = props.regions.find((region) => region.id === zoomRegionId);
-  const zoomTransform = zoomRegion
-    ? (() => {
-      const xs = zoomRegion.points.map((point) => point.x);
-      const ys = zoomRegion.points.map((point) => point.y);
-      const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
-      const centerY = 360 - (Math.min(...ys) + Math.max(...ys)) / 2;
-      const scale = 1.35;
-      return `translate(${50 - (centerX * scale / 550) * 100}%, ${50 - (centerY * scale / 360) * 100}%) scale(${scale})`;
-    })()
-    : 'translate(0%, 0%) scale(1)';
+    if (!svg) return { x: 0, y: 0 };
 
-  const handleAddModeKeyDown = (event: KeyboardEvent<SVGGElement>) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    props.onAddModeToggle?.();
-  };
+    const matrix = svg.getScreenCTM();
 
-  const beginGesture = (
-    event: PointerEvent<SVGElement>,
-    kind: 'background' | 'marker' | 'move',
-    furnitureId?: string,
-    regionId?: string,
-  ) => {
-    if (event.button !== 0 || !svgRef.current) return;
-    event.stopPropagation();
-    const point = getPoint(event);
-    gestureRef.current = {
-      pointerId: event.pointerId,
-      kind,
-      start: { x: point.x, y: point.y },
-      furnitureId,
-      regionId,
-      moved: false,
-    };
-    svgRef.current.setPointerCapture(event.pointerId);
-    setSelectionBox(null);
-    setDragDelta(null);
-  };
+    if (!matrix) return { x: 0, y: 0 };
 
-  const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
-    const target = event.target;
-    const region = target instanceof Element ? target.closest('.region-shape') : null;
-    if (target !== event.currentTarget && !region) return;
-    beginGesture(
-      event,
-      'background',
-      undefined,
-      region?.getAttribute('data-region-id') ?? undefined,
-    );
-  };
+    const p = new DOMPoint(clientX, clientY)
+      .matrixTransform(matrix.inverse());
 
-  const handleMapSurfacePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (zoomRegionId && (target === event.currentTarget || (target instanceof Element && target.classList.contains('floor-image')))) {
-      setZoomRegionId(null);
-    }
-  };
+    return { x: p.x, y: p.y };
+  }
 
-  const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    const gesture = gestureRef.current;
-    if (!gesture || gesture.pointerId !== event.pointerId) return;
-    const point = getPoint(event);
-    const distance = Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y);
-    if (distance > 4) gesture.moved = true;
+  function zoom(factor: number, anchor: Point) {
+    setView(old => {
+      const w = clamp(old.w / factor, MIN_W, FULL.w);
+      const ratio = w / old.w;
 
-    if (gesture.kind === 'background' && gesture.moved) {
-      const x = Math.min(gesture.start.x, point.x);
-      const y = Math.min(gesture.start.y, point.y);
-      setSelectionBox({ x, y, width: Math.abs(point.x - gesture.start.x), height: Math.abs(point.y - gesture.start.y) });
-    } else if (gesture.kind === 'move' && gesture.moved) {
-      setDragDelta({ x: point.x - gesture.start.x, y: gesture.start.y - point.y });
-    }
-  };
-
-  const handlePointerUp = (event: PointerEvent<SVGSVGElement>) => {
-    const gesture = gestureRef.current;
-    if (!gesture || gesture.pointerId !== event.pointerId) return;
-    const point = getPoint(event);
-    gestureRef.current = null;
-
-    if (!gesture.moved) {
-      if (zoomRegionId && zoomRegion) {
-        if (!pointInRegion(zoomRegion, point)) setZoomRegionId(null);
-      } else if (gesture.regionId) {
-        setZoomRegionId(gesture.regionId);
-      }
-    }
-
-    if (gesture.kind === 'background') {
-      if (gesture.moved) {
-        const left = Math.min(gesture.start.x, point.x);
-        const right = Math.max(gesture.start.x, point.x);
-        const top = Math.min(gesture.start.y, point.y);
-        const bottom = Math.max(gesture.start.y, point.y);
-        const selectedIds = props.furniture
-          .filter((item) => item.x >= left && item.x <= right && 360 - item.y >= top && 360 - item.y <= bottom)
-          .map((item) => item.id);
-        props.onSelectionChange(selectedIds);
-      } else if (gesture.regionId) {
-        const region = props.regions.find((item) => item.id === gesture.regionId);
-        if (region && !props.editMode) props.onRegionSelect(region);
-      } else if (props.editMode && props.selectedFurnitureIds.length > 0) {
-        props.onSelectionChange([]);
-      } else if (props.editMode && props.addMode && props.onMapPlace) {
-        props.onMapPlace({ x: Math.round(point.x), y: Math.round(point.floorY) });
-      } else {
-        props.onSelectionChange([]);
-      }
-    } else if (gesture.kind === 'move' && gesture.moved) {
-      props.onFurnitureMove?.({
-        x: Math.round(point.x - gesture.start.x),
-        y: Math.round(gesture.start.y - point.y),
+      return constrain({
+        x: anchor.x - (anchor.x - old.x) * ratio,
+        y: anchor.y - (anchor.y - old.y) * ratio,
+        w,
+        h: w * FULL.h / FULL.w
       });
-    } else if (gesture.kind === 'move' && gesture.furnitureId) {
-      props.onSelectionChange([gesture.furnitureId]);
-    } else if (gesture.kind === 'marker' && gesture.furnitureId) {
-      const nextIds = props.editMode
-        ? [gesture.furnitureId]
-        : props.selectedFurnitureIds.includes(gesture.furnitureId)
-          ? props.selectedFurnitureIds.filter((id) => id !== gesture.furnitureId)
-          : [...props.selectedFurnitureIds, gesture.furnitureId];
-      props.onSelectionChange(nextIds);
+    });
+  }
+
+  function wheel(e: WheelEvent<SVGSVGElement>) {
+    e.preventDefault();
+
+    zoom(
+      Math.exp(-e.deltaY * 0.0012),
+      point(e.clientX, e.clientY)
+    );
+  }
+
+  function focusRegion(region: Region) {
+    const xs = region.points.map(p => p.x);
+    const ys = region.points.map(p => 360 - p.y);
+
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+
+    const w = clamp(
+      Math.max(
+        (maxX - minX) * 1.35,
+        (maxY - minY) * 1.35 * 550 / 360,
+        MIN_W
+      ),
+      MIN_W,
+      FULL.w
+    );
+
+    setView(constrain({
+      x: (minX + maxX - w) / 2,
+      y: (minY + maxY - w * 360 / 550) / 2,
+      w,
+      h: w * 360 / 550
+    }));
+  }
+
+  function down(e: PointerEvent<SVGSVGElement>) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    const p = point(e.clientX, e.clientY);
+
+    touches.current.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY
+    });
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (touches.current.size === 2) {
+      const [a, b] = [...touches.current.values()];
+
+      pinch.current = {
+        distance: Math.hypot(a.x - b.x, a.y - b.y),
+        view: viewRef.current,
+        center: point(
+          (a.x + b.x) / 2,
+          (a.y + b.y) / 2
+        )
+      };
+
+      gesture.current = null;
+      return;
     }
 
-    setSelectionBox(null);
-    setDragDelta(null);
-  };
+    const target = e.target as Element;
 
-  const handlePointerCancel = () => {
-    gestureRef.current = null;
+    const marker = target.closest('[data-furniture-id]');
+    const region = target.closest('[data-region-id]');
+
+    const itemId =
+      marker?.getAttribute('data-furniture-id') ?? undefined;
+
+    const regionId =
+      region?.getAttribute('data-region-id') ?? undefined;
+
+    const kind =
+      itemId &&
+      props.editMode &&
+      props.selectedFurnitureIds.includes(itemId)
+        ? 'move'
+        : (e.shiftKey || (!props.editMode && e.altKey))
+          ? 'select'
+          : 'pan';
+
+    gesture.current = {
+      id: e.pointerId,
+      kind,
+      start: p,
+      origin: viewRef.current,
+      screenStart: {
+        x: e.clientX,
+        y: e.clientY
+      },
+      itemId,
+      regionId,
+      moved: false
+    };
+  }
+
+  function move(e: PointerEvent<SVGSVGElement>) {
+    if (touches.current.has(e.pointerId)) {
+      touches.current.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY
+      });
+    }
+
+    if (pinch.current && touches.current.size === 2) {
+      const [a, b] = [...touches.current.values()];
+
+      const scale =
+        Math.hypot(a.x - b.x, a.y - b.y) /
+        pinch.current.distance;
+
+      const initial = pinch.current.view;
+      const anchor = pinch.current.center;
+
+      const w = clamp(
+        initial.w / scale,
+        MIN_W,
+        FULL.w
+      );
+
+      const ratio = w / initial.w;
+
+      setView(constrain({
+        x: anchor.x - (anchor.x - initial.x) * ratio,
+        y: anchor.y - (anchor.y - initial.y) * ratio,
+        w,
+        h: w * 360 / 550
+      }));
+
+      return;
+    }
+
+    const g = gesture.current;
+
+    if (!g || g.id !== e.pointerId) return;
+
+    const p = point(e.clientX, e.clientY);
+
+    const dx = p.x - g.start.x;
+    const dy = p.y - g.start.y;
+
+    if (Math.hypot(dx, dy) > 3) {
+      g.moved = true;
+    }
+
+    if (!g.moved) return;
+
+    if (g.kind === 'move') {
+      setDragDelta({
+        x: dx,
+        y: -dy
+      });
+    } else if (g.kind === 'select') {
+      setSelectionBox({
+        x: Math.min(p.x, g.start.x),
+        y: Math.min(p.y, g.start.y),
+        w: Math.abs(dx),
+        h: Math.abs(dy)
+      });
+    } else if (!g.itemId) {
+      const bounds =
+        svgRef.current?.getBoundingClientRect();
+
+      if (bounds) {
+        setView(constrain({
+          ...g.origin,
+          x: g.origin.x -
+            (e.clientX - g.screenStart.x) *
+            g.origin.w / bounds.width,
+          y: g.origin.y -
+            (e.clientY - g.screenStart.y) *
+            g.origin.h / bounds.height
+        }));
+      }
+    }
+  }
+
+  function up(e: PointerEvent<SVGSVGElement>) {
+    touches.current.delete(e.pointerId);
+
+    if (pinch.current) {
+      if (touches.current.size < 2) {
+        pinch.current = null;
+      }
+
+      gesture.current = null;
+      return;
+    }
+
+    const g = gesture.current;
+
+    if (!g || g.id !== e.pointerId) return;
+
+    gesture.current = null;
+
+    const p = point(e.clientX, e.clientY);
+
+    if (g.moved) {
+      if (g.kind === 'move') {
+        props.onFurnitureMove?.({
+          x: Math.round(p.x - g.start.x),
+          y: Math.round(g.start.y - p.y)
+        });
+      }
+
+      if (g.kind === 'select') {
+        const x1 = Math.min(p.x, g.start.x);
+        const x2 = Math.max(p.x, g.start.x);
+        const y1 = Math.min(p.y, g.start.y);
+        const y2 = Math.max(p.y, g.start.y);
+
+        props.onSelectionChange(
+          props.furniture
+            .filter(f =>
+              f.x >= x1 &&
+              f.x <= x2 &&
+              360 - f.y >= y1 &&
+              360 - f.y <= y2
+            )
+            .map(f => f.id)
+        );
+      }
+    } else if (g.itemId) {
+      props.onSelectionChange(
+        props.editMode
+          ? [g.itemId]
+          : props.selectedFurnitureIds.includes(g.itemId)
+            ? props.selectedFurnitureIds.filter(
+                id => id !== g.itemId
+              )
+            : [
+                ...props.selectedFurnitureIds,
+                g.itemId
+              ]
+      );
+    } else if (g.regionId) {
+      const region = props.regions.find(
+        r => r.id === g.regionId
+      );
+
+      if (region) {
+        props.onRegionSelect(region);
+        focusRegion(region);
+      }
+    } else if (
+      props.editMode &&
+      props.addMode &&
+      props.onMapPlace
+    ) {
+      props.onMapPlace({
+        x: Math.round(clamp(p.x, 0, 550)),
+        y: Math.round(clamp(360 - p.y, 0, 360))
+      });
+    } else {
+      props.onSelectionChange([]);
+    }
+
+    setDragDelta({ x: 0, y: 0 });
     setSelectionBox(null);
-    setDragDelta(null);
-  };
+  }
+
+  function cancel(e: PointerEvent<SVGSVGElement>) {
+    touches.current.delete(e.pointerId);
+    gesture.current = null;
+    pinch.current = null;
+
+    setDragDelta({ x: 0, y: 0 });
+    setSelectionBox(null);
+  }
+
+  // Calculate nearest furniture distances.
+  const density = useMemo(
+    () =>
+      props.furniture.map(item => {
+        const nearest = props.furniture
+          .filter(other => other.id !== item.id)
+          .reduce(
+            (d, other) =>
+              Math.min(
+                d,
+                Math.hypot(
+                  other.x - item.x,
+                  other.y - item.y
+                )
+              ),
+            Infinity
+          );
+
+        return {
+          id: item.id,
+          nearest
+        };
+      }),
+    [props.furniture]
+  );
+
+  const zoomLevel = FULL.w / view.w;
 
   return (
-    <div className="floor-map" aria-label={`${props.floorName} floor map`} onPointerDown={handleMapSurfacePointerDown}>
-      <div className="map-viewport" style={{ transform: zoomTransform }}>
-        <img
-          className="floor-image"
-          src={`/assets/floorplans/libraryfloor${props.floorName.replace('Floor ', '')}.svg`}
-          alt={`${props.floorName} floor plan`}
+    <div
+      className="floor-map floor-map-stage1"
+      aria-label={`${props.floorName} floor map`}
+    >
+      <svg
+        ref={svgRef}
+        className={`map-overlay ${
+          props.editMode ? 'map-overlay-edit' : ''
+        }`}
+        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        onWheel={wheel}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={cancel}
+      >
+        <image
+          href={`/assets/floorplans/libraryfloor${props.floorName.replace('Floor ', '')}.svg`}
+          x="0"
+          y="0"
+          width="550"
+          height="360"
+          preserveAspectRatio="none"
         />
-        <svg
-          ref={svgRef}
-          className={`map-overlay ${props.editMode ? 'map-overlay-edit' : ''}`}
-          viewBox="0 0 550 360"
-          role="presentation"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
-        >
-        {props.regions.map((region) => (
+
+        {props.regions.map(region => (
           <polygon
             key={region.id}
             data-region-id={region.id}
-            points={polygonPoints(region)}
-            className={`region-shape ${props.selectedRegion === region.id ? 'region-selected' : ''}`}
+            points={region.points
+              .map(p => `${p.x},${360 - p.y}`)
+              .join(' ')}
+            className={`region-shape ${
+              props.selectedRegion === region.id
+                ? 'region-selected'
+                : ''
+            }`}
           />
         ))}
-        {props.furniture.map((item) => {
-          const type = props.types.find((candidate) => candidate.ftype === item.typeId);
-          const occupiedSeats = item.seats.filter((seat) => seat.occupied).length;
+
+        {props.furniture.map(item => {
+          const occupied = item.seats.filter(
+            s => s.occupied
+          ).length;
+
+          const selected =
+            props.selectedFurnitureIds.includes(item.id);
+
+          const close =
+            density.find(d => d.id === item.id)
+              ?.nearest ?? Infinity;
+
+         /* const r = Math.min(
+            9 / zoomLevel,
+            close * 0.38
+          );
+
+          const detailed =
+            zoomLevel >= 2.3 &&
+            close * zoomLevel >= 24;
+           */
+          const r = Math.max(3 / zoomLevel,
+            Math.min(10 / zoomLevel, close * 0.38) 
+          );
+
+          const label =
+            props.types.find(
+              t => t.ftype === item.typeId
+            )?.name ?? 'Furniture';
 
           return (
             <g
               key={item.id}
-              className={`furniture-marker ${props.selectedFurnitureIds.includes(item.id) ? 'marker-selected' : ''} ${props.activeFurnitureId === item.id ? 'marker-detail-active' : ''} ${props.highlightedFurnitureTypeId === item.typeId ? 'marker-type-highlighted' : ''}`}
-              transform={`translate(${item.x + (dragDelta && props.selectedFurnitureIds.includes(item.id) ? dragDelta.x : 0)} ${360 - item.y - (dragDelta && props.selectedFurnitureIds.includes(item.id) ? dragDelta.y : 0)})`}
-              onPointerDown={(event) => beginGesture(
-                event,
-                props.editMode && props.selectedFurnitureIds.includes(item.id) ? 'move' : 'marker',
-                item.id,
-              )}
+              data-furniture-id={item.id}
+              className={`furniture-marker ${
+                selected ? 'marker-selected' : ''
+              } ${
+                props.activeFurnitureId === item.id
+                  ? 'marker-detail-active'
+                  : ''
+              } ${
+                props.highlightedFurnitureTypeId === item.typeId
+                  ? 'marker-type-highlighted'
+                  : ''
+              }`}
+              transform={`translate(${
+                item.x +
+                (selected ? dragDelta.x : 0)
+              } ${
+                360 -
+                item.y -
+                (selected ? dragDelta.y : 0)
+              })`}
             >
-              {props.highlightedFurnitureTypeId === item.typeId && <circle className="marker-type-halo" r="15" />}
-              {props.activeFurnitureId === item.id && <circle className="marker-detail-halo" r="14" />}
-              <circle r="10" />
-              <text y="3.5" textAnchor="middle">{occupiedSeats}</text>
+              {selected && (
+                <circle
+                  r={r + 3 / zoomLevel}
+                  fill="none"
+                  stroke="#176b5e"
+                  strokeWidth={2 / zoomLevel}
+                />
+              )}
+
+             {/* Keep the marker and number the same visual size */}
+{(() => {
+  const markerRadius = 10 / zoomLevel;
+  const numberSize = 9 / zoomLevel;
+
+  return (
+    <>
+      {/* Furniture circle */}
+      <circle
+        r={markerRadius}
+        fill={selected ? '#176b5e' : '#ffffff'}
+        stroke={selected ? '#ffffff' : '#418b78'}
+        strokeWidth={2 / zoomLevel}
+      />
+
+      {/* Occupancy number */}
+      <text
+        x={0}
+        y={0}
+        dominantBaseline="central"
+        textAnchor="middle"
+        fontSize={numberSize}
+        fontWeight={400}
+        fill={selected ? '#ffffff' : '#176b5e'}
+        stroke="none"
+        pointerEvents="none"
+        style={{
+          fontSize: `${numberSize}px`,
+          fill: selected ? '#ffffff' : '#176b5e'
+        }}
+      >
+        {occupied}
+      </text>
+
+      {/* Invisible click target */}
+      <circle
+        r={Math.max(markerRadius, 12 / zoomLevel)}
+        fill="transparent"
+        stroke="none"
+      />
+    </>
+  );
+})()}
               <title>
-                {type?.name ?? 'Furniture'} · {occupiedSeats}/{item.seats.length} occupied
+                {label}: {occupied}/{item.seats.length} occupied
               </title>
             </g>
           );
         })}
-        {props.editMode && (
-          <g
-            className="map-edit-hint"
-            role="button"
-            tabIndex={0}
-            aria-label={`Turn furniture add mode ${props.addMode ? 'off' : 'on'}`}
-            aria-pressed={props.addMode ?? false}
-            onClick={(event) => {
-              event.stopPropagation();
-              props.onAddModeToggle?.();
-            }}
-            onKeyDown={handleAddModeKeyDown}
-          >
-            <circle cx="24" cy="24" r="15" />
-            <text x="24" y="30" textAnchor="middle">+</text>
-          </g>
-        )}
+
         {selectionBox && (
           <rect
             className="selection-box"
             x={selectionBox.x}
             y={selectionBox.y}
-            width={selectionBox.width}
-            height={selectionBox.height}
+            width={selectionBox.w}
+            height={selectionBox.h}
           />
         )}
-        </svg>
+      </svg>
+
+      <div
+        className="map-zoom-controls"
+        aria-label="Map zoom controls"
+      >
+        <button
+          type="button"
+          aria-label="Zoom in"
+          onClick={() =>
+            zoom(1.3, {
+              x: view.x + view.w / 2,
+              y: view.y + view.h / 2
+            })
+          }
+        >
+          +
+        </button>
+
+        <button
+          type="button"
+          aria-label="Zoom out"
+          onClick={() =>
+            zoom(1 / 1.3, {
+              x: view.x + view.w / 2,
+              y: view.y + view.h / 2
+            })
+          }
+        >
+          −
+        </button>
+
+        <button
+          type="button"
+          aria-label="Reset zoom"
+          onClick={() => setView(FULL)}
+        >
+          Fit
+        </button>
+
+        {props.editMode && (
+          <button
+            type="button"
+            aria-pressed={!!props.addMode}
+            onClick={props.onAddModeToggle}
+          >
+            {props.addMode ? 'Adding' : 'Add'}
+          </button>
+        )}
       </div>
+
       <div className="map-caption">
-        <span><i className="legend-region" /> Survey area</span>
-        <span><i className="legend-furniture" /> Furniture</span>
+        <span>
+          <i className="legend-region" />
+          Survey area
+        </span>
+
+        <span>
+          <i className="legend-furniture" />
+          Furniture
+        </span>
       </div>
     </div>
   );
