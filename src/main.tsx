@@ -8,6 +8,14 @@ import '@ionic/react/css/typography.css';
 import '@ionic/react/css/padding.css';
 import '@ionic/react/css/flex-utils.css';
 import './theme.css';
+import './styles/appShell.css';
+import './styles/dashboard.css';
+import './styles/auth.css';
+import './styles/surveyWorkspace.css';
+import './styles/surveyEditor.css';
+import './styles/analysis.css';
+import './styles/surveyMap.css';
+import './styles/responsive.css';
 import App from './App';
 
 setupIonicReact({ mode: 'md' });

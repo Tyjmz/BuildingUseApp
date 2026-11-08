@@ -24,8 +24,8 @@ Surveys and customized furniture layouts are saved to browser `localStorage`, be
 ## Main workflows
 
 1. Enter the surveyor name.
-2. Start a survey, choose a floor, select an area or furniture marker, and record occupancy and activities.
+2. Start a survey, choose a floor, select an area or furniture marker, and record seat occupancy.
 3. Save, review, export, or compare surveys.
 4. Open Layout Builder to place or remove furniture and save the floor layout.
 
-The imported historical layout contains pre-positioned furniture for each of the three included floors. The editor currently supports placing and removing furniture; drawing new room polygons and adding uploaded floorplans are not included in this recreation.
+The imported historical layout contains pre-positioned furniture for each of the three included floors. Layout Builder supports placing and removing furniture and editing room areas. Adding uploaded floorplans is not included in this recreation.

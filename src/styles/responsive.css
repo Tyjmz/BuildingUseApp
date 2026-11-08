@@ -1,0 +1,176 @@
+/* Responsive application layouts */
+
+/* Responsive */
+@media (max-width: 1050px) {
+  .main-content {
+    padding: 34px 28px;
+  }
+  .side-nav {
+    width: 195px;
+  }
+  .main-content:not(.main-login) {
+    width: calc(100% - 195px);
+  }
+  .tool-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .survey-workspace {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+  .login-wrap {
+    gap: 50px;
+  }
+  .welcome-art {
+    right: -7%;
+  }
+}
+
+@media (max-width: 900px) {
+  .survey-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .survey-workspace > .map-panel {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .detail-panel {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  ion-toolbar {
+    padding: 0 15px;
+    --min-height: 60px;
+  }
+  .brand img {
+    width: 69px;
+  }
+  .brand {
+    gap: 8px;
+    font-size: 11px;
+  }
+  .header-user > span:not(.avatar) {
+    display: none;
+  }
+  .app-layout {
+    min-height: calc(100vh - 60px);
+  }
+  .side-nav {
+    width: 57px;
+    padding: 18px 7px;
+  }
+  .side-nav .nav-caption,
+  .side-nav .nav-help {
+    display: none;
+  }
+  .side-nav > button {
+    justify-content: center;
+    padding: 0;
+    font-size: 0;
+    height: 44px;
+  }
+  .side-nav > button ion-icon {
+    font-size: 20px;
+  }
+  .nav-caption-spaced {
+    margin: 10px 0;
+  }
+  .main-content,
+  .main-content:not(.main-login) {
+    width: calc(100% - 57px);
+    padding: 25px 16px 45px;
+  }
+  .main-login {
+    width: 100%;
+    padding: 25px 16px;
+  }
+  .login-wrap {
+    grid-template-columns: 1fr;
+    gap: 25px;
+    max-width: 430px;
+  }
+  .login-copy h1 {
+    font-size: 39px;
+    margin: 10px 0;
+  }
+  .login-copy > p {
+    font-size: 12px;
+  }
+  .login-points {
+    display: none;
+  }
+  .login-card {
+    padding: 23px;
+  }
+  .page-heading {
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .page-heading h1 {
+    font-size: 24px;
+  }
+  .header-date {
+    display: none;
+  }
+  .welcome-card {
+    height: auto;
+    min-height: 210px;
+    padding: 25px 22px;
+  }
+  .welcome-art {
+    right: -32%;
+    width: 75%;
+    opacity: 0.55;
+  }
+  .welcome-card > div:first-child {
+    max-width: 75%;
+  }
+  .tool-grid {
+    gap: 9px;
+  }
+  .tool-card {
+    min-height: 139px;
+    padding: 12px;
+  }
+  .tool-card > span:not(.tool-icon) {
+    font-size: 9px;
+  }
+  .instruction-card {
+    padding: 25px;
+  }
+  .survey-table {
+    overflow-x: auto;
+  }
+  .table-head,
+  .survey-row {
+    min-width: 680px;
+  }
+  .heading-actions ion-button {
+    font-size: 10px;
+  }
+  .map-foot {
+    gap: 10px;
+    padding: 0 9px;
+    font-size: 8px;
+  }
+  .map-caption {
+    bottom: 5px;
+    left: 5px;
+    gap: 6px;
+  }
+  .map-caption span {
+    font-size: 7px;
+  }
+  .page-heading.compact {
+    align-items: center;
+  }
+  .page-heading.compact > .heading-actions {
+    align-self: flex-end;
+  }
+  .occupancy-track {
+    width: 56px;
+  }
+}

@@ -1,0 +1,123 @@
+/* Furniture occupancy editor */
+
+.editor-content {
+  padding: 15px 17px;
+}
+.occupancy-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px 15px;
+  border-bottom: 1px solid #edf0ee;
+}
+.occupancy-summary > div:first-child span {
+  display: block;
+  color: #98a29d;
+  font-size: 8px;
+  letter-spacing: 0.09em;
+  font-weight: 700;
+}
+.occupancy-summary > div:first-child strong {
+  display: block;
+  color: #2f443c;
+  font:
+    700 23px Manrope,
+    sans-serif;
+  margin-top: 3px;
+}
+.occupancy-summary > div:first-child small {
+  font-size: 12px;
+  color: #98a39e;
+}
+.occupancy-ring {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: conic-gradient(#4c9b84 0%, #eaf0ed 0);
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+.occupancy-ring:before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: #fff;
+}
+.occupancy-ring span {
+  position: relative;
+  color: #357f6d;
+  font-size: 9px;
+  font-weight: 700;
+}
+.seat-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 13px 0 8px;
+}
+.seat-heading strong {
+  font-size: 10px;
+  color: #52625b;
+}
+.seat-heading div {
+  display: flex;
+  gap: 5px;
+}
+.seat-heading button {
+  height: 22px;
+  width: 24px;
+  border: 1px solid #e0e8e3;
+  border-radius: 5px;
+  background: #fff;
+  color: #4c7568;
+  font-size: 16px;
+  line-height: 15px;
+  cursor: pointer;
+}
+.seat-heading button:disabled {
+  opacity: 0.4;
+}
+.editor-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-top: 1px solid #edf0ee;
+  margin-top: 12px;
+  padding-top: 10px;
+  color: #64736d;
+  font-size: 9px;
+}
+.editor-meta ion-icon {
+  font-size: 15px;
+  color: #729589;
+}
+.editor-meta small {
+  display: block;
+  color: #a0aaa5;
+  font-size: 8px;
+  margin-top: 3px;
+}
+.empty-state {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: center;
+  padding: 65px 20px;
+}
+.empty-state > div {
+  font-size: 29px;
+  color: #76a897;
+}
+.empty-state h2 {
+  font:
+    700 17px Manrope,
+    sans-serif;
+  margin: 13px 0 7px;
+}
+.empty-state p {
+  font-size: 11px;
+  color: #89958f;
+  margin-bottom: 20px;
+}

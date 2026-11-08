@@ -1,0 +1,85 @@
+/* Analysis and modal states */
+
+/* Analysis and modal states */
+.full-table {
+  margin-top: 5px;
+}
+.details-modal {
+  --width: min(620px, 94vw);
+  --height: min(80vh, 700px);
+  --border-radius: 14px;
+}
+.details-modal ion-toolbar {
+  padding: 0 14px;
+  --min-height: 56px;
+}
+.details-modal ion-title {
+  font:
+    700 14px Manrope,
+    sans-serif;
+}
+.details-modal ion-content {
+  --background: #fff;
+}
+.modal-body {
+  padding: 24px;
+}
+.modal-body h2 {
+  font:
+    700 21px Manrope,
+    sans-serif;
+  margin: 8px 0;
+}
+.modal-body > p {
+  color: #7e8a84;
+  font-size: 11px;
+}
+.modal-metric {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 15px;
+  background: #f1f7f3;
+  border-radius: 8px;
+  margin: 17px 0;
+}
+.modal-metric strong {
+  font:
+    700 25px Manrope,
+    sans-serif;
+  color: #176b5e;
+}
+.modal-metric span {
+  font-size: 10px;
+  color: #77857e;
+}
+.modal-furniture {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid #edf0ee;
+  gap: 4px;
+}
+.modal-furniture strong {
+  font-size: 11px;
+}
+.modal-furniture span,
+.modal-furniture small {
+  font-size: 9px;
+  color: #829089;
+}
+.modal-furniture small {
+  grid-column: 1/-1;
+}
+.modal-body > ion-button {
+  margin-top: 22px;
+}
+.export-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.export-actions ion-button {
+  margin-top: 22px;
+}

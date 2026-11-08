@@ -71,6 +71,7 @@ export default function FloorMap(props: Props) {
     regionId?: string;
     moved: boolean;
   }>(null);
+  const holdSelectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const touches = useRef(new Map<number, Point>());
 
@@ -83,8 +84,14 @@ export default function FloorMap(props: Props) {
   useEffect(() => {
     setView(FULL);
     gesture.current = null;
+    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+    holdSelectTimer.current = null;
     touches.current.clear();
     pinch.current = null;
+    return () => {
+      if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+      holdSelectTimer.current = null;
+    };
   }, [props.floorName]);
 
   // Convert screen coordinates to SVG floor coordinates.
@@ -166,6 +173,8 @@ export default function FloorMap(props: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (touches.current.size === 2) {
+      if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+      holdSelectTimer.current = null;
       const [a, b] = [...touches.current.values()];
 
       pinch.current = {
@@ -214,6 +223,18 @@ export default function FloorMap(props: Props) {
       regionId,
       moved: false
     };
+
+    holdSelectTimer.current = setTimeout(() => {
+      const current = gesture.current;
+      if (current?.id !== e.pointerId || current.moved) return;
+      current.kind = 'select';
+      setSelectionBox({
+        x: current.start.x,
+        y: current.start.y,
+        w: 0,
+        h: 0
+      });
+    }, 450);
   }
 
   function move(e: PointerEvent<SVGSVGElement>) {
@@ -263,6 +284,10 @@ export default function FloorMap(props: Props) {
 
     if (Math.hypot(dx, dy) > 3) {
       g.moved = true;
+      if (holdSelectTimer.current) {
+        clearTimeout(holdSelectTimer.current);
+        holdSelectTimer.current = null;
+      }
     }
 
     if (!g.moved) return;
@@ -298,6 +323,8 @@ export default function FloorMap(props: Props) {
   }
 
   function up(e: PointerEvent<SVGSVGElement>) {
+    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+    holdSelectTimer.current = null;
     touches.current.delete(e.pointerId);
 
     if (pinch.current) {
@@ -331,30 +358,21 @@ export default function FloorMap(props: Props) {
         const y1 = Math.min(p.y, g.start.y);
         const y2 = Math.max(p.y, g.start.y);
 
-        props.onSelectionChange(
-          props.furniture
-            .filter(f =>
-              f.x >= x1 &&
-              f.x <= x2 &&
-              360 - f.y >= y1 &&
-              360 - f.y <= y2
-            )
-            .map(f => f.id)
-        );
+        const selectedIds = props.furniture
+          .filter(f =>
+            f.x >= x1 &&
+            f.x <= x2 &&
+            360 - f.y >= y1 &&
+            360 - f.y <= y2
+          )
+          .map(f => f.id);
+        if (g.itemId) selectedIds.push(g.itemId);
+        props.onSelectionChange([...new Set(selectedIds)]);
       }
     } else if (g.itemId) {
-      props.onSelectionChange(
-        props.editMode
-          ? [g.itemId]
-          : props.selectedFurnitureIds.includes(g.itemId)
-            ? props.selectedFurnitureIds.filter(
-                id => id !== g.itemId
-              )
-            : [
-                ...props.selectedFurnitureIds,
-                g.itemId
-              ]
-      );
+      const isOnlySelected = props.selectedFurnitureIds.length === 1
+        && props.selectedFurnitureIds[0] === g.itemId;
+      props.onSelectionChange(isOnlySelected ? [] : [g.itemId]);
     } else if (g.regionId) {
       const region = props.regions.find(
         r => r.id === g.regionId
@@ -375,6 +393,7 @@ export default function FloorMap(props: Props) {
       });
     } else {
       props.onSelectionChange([]);
+      if (viewRef.current.w < FULL.w) setView(FULL);
     }
 
     setDragDelta({ x: 0, y: 0 });
@@ -382,6 +401,8 @@ export default function FloorMap(props: Props) {
   }
 
   function cancel(e: PointerEvent<SVGSVGElement>) {
+    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+    holdSelectTimer.current = null;
     touches.current.delete(e.pointerId);
     gesture.current = null;
     pinch.current = null;
@@ -390,31 +411,36 @@ export default function FloorMap(props: Props) {
     setSelectionBox(null);
   }
 
-  // Calculate nearest furniture distances.
-  const density = useMemo(
-    () =>
-      props.furniture.map(item => {
-        const nearest = props.furniture
-          .filter(other => other.id !== item.id)
-          .reduce(
-            (d, other) =>
-              Math.min(
-                d,
-                Math.hypot(
-                  other.x - item.x,
-                  other.y - item.y
-                )
-              ),
-            Infinity
-          );
-
-        return {
-          id: item.id,
-          nearest
-        };
-      }),
-    [props.furniture]
+  const selectedFurnitureIdSet = useMemo(
+    () => new Set(props.selectedFurnitureIds),
+    [props.selectedFurnitureIds]
   );
+  const furnitureTypeNamesById = useMemo(
+    () => new Map(props.types.map(type => [type.ftype, type.name])),
+    [props.types]
+  );
+  const nearestFurnitureDistanceById = useMemo(() => {
+    const distances = new Map<string, number>();
+    props.furniture.forEach(item => distances.set(item.id, Infinity));
+
+    for (let i = 0; i < props.furniture.length; i++) {
+      const current = props.furniture[i];
+
+      for (let j = i + 1; j < props.furniture.length; j++) {
+        const other = props.furniture[j];
+        const distance = Math.hypot(other.x - current.x, other.y - current.y);
+
+        if (distance < (distances.get(current.id) ?? Infinity)) {
+          distances.set(current.id, distance);
+        }
+        if (distance < (distances.get(other.id) ?? Infinity)) {
+          distances.set(other.id, distance);
+        }
+      }
+    }
+
+    return distances;
+  }, [props.furniture]);
 
   const zoomLevel = FULL.w / view.w;
 
@@ -460,34 +486,19 @@ export default function FloorMap(props: Props) {
         ))}
 
         {props.furniture.map(item => {
-          const occupied = item.seats.filter(
-            s => s.occupied
-          ).length;
-
-          const selected =
-            props.selectedFurnitureIds.includes(item.id);
-
-          const close =
-            density.find(d => d.id === item.id)
-              ?.nearest ?? Infinity;
-
-         /* const r = Math.min(
-            9 / zoomLevel,
-            close * 0.38
+          const occupied = item.seats.reduce(
+            (count, seat) => count + (seat.occupied ? 1 : 0),
+            0
           );
 
-          const detailed =
-            zoomLevel >= 2.3 &&
-            close * zoomLevel >= 24;
-           */
+          const selected = selectedFurnitureIdSet.has(item.id);
+
+          const close = nearestFurnitureDistanceById.get(item.id) ?? Infinity;
           const r = Math.max(3 / zoomLevel,
-            Math.min(10 / zoomLevel, close * 0.38) 
+            Math.min(10 / zoomLevel, close * 0.38)
           );
 
-          const label =
-            props.types.find(
-              t => t.ftype === item.typeId
-            )?.name ?? 'Furniture';
+          const label = furnitureTypeNamesById.get(item.typeId) ?? 'Furniture';
 
           return (
             <g
@@ -519,6 +530,12 @@ export default function FloorMap(props: Props) {
                   fill="none"
                   stroke="#176b5e"
                   strokeWidth={2 / zoomLevel}
+                />
+              )}
+              {props.activeFurnitureId === item.id && (
+                <circle
+                  className="marker-detail-halo"
+                  r={r + 6 / zoomLevel}
                 />
               )}
 

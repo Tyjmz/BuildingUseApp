@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   IonAlert, IonApp, IonButton, IonContent, IonHeader, IonInput, IonModal, IonPage,
@@ -7,17 +7,17 @@ import {
 import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, peopleOutline, saveOutline, searchOutline } from 'ionicons/icons';
 import { IonIcon } from '@ionic/react';
 import FloorMap from './components/FloorMap';
-import LayoutBuilder from './components/LayoutBuilder';
-import SurveyAnalytics from './components/SurveyAnalytics';
 import { loadPublishedLayout } from './services/layoutStore';
+import { regionContainsFurniture } from './services/mapGeometry';
 import {
   createSurvey, downloadSurvey, FurnitureItem, getFloors, getFurnitureTypes, getInitialFurniture,
   getRegions, getSavedLayouts, getSavedSurveys, importSurveys, saveSurvey, summarizeSurvey, Survey,
 } from './services/spaceUseService';
 
+const LayoutBuilder = lazy(() => import('./components/LayoutBuilder'));
+const SurveyAnalytics = lazy(() => import('./components/SurveyAnalytics'));
+
 type Screen = 'login' | 'home' | 'survey' | 'saved' | 'analysis' | 'layout';
-const ACTIVITIES = ['Studying', 'Computer', 'Entertainment'];
-const BOARD_ACTIVITIES = ['Partition', 'Writing'];
 
 /** Provides the application shell and coordinates screen-level state without embedding data rules. */
 export default function App() {
@@ -33,9 +33,15 @@ export default function App() {
   const [furniture, setFurniture] = useState<FurnitureItem[]>([]);
   const [selectedFurnitureIds, setSelectedFurnitureIds] = useState<string[]>([]);
   const [selectedRegion, setSelectedRegion] = useState<string>();
+  const [surveyProgressByFloor, setSurveyProgressByFloor] = useState<
+    Record<number, { survey: Survey; furniture: FurnitureItem[] }>
+  >({});
+  const [surveyHasUnsavedChanges, setSurveyHasUnsavedChanges] = useState(false);
+  const [hoveredSurveyFurnitureId, setHoveredSurveyFurnitureId] = useState<string | null>(null);
+  const [focusedSurveyFurnitureId, setFocusedSurveyFurnitureId] = useState<string | null>(null);
   const [selectedSaved, setSelectedSaved] = useState<Survey | null>(null);
   const [notice, setNotice] = useState('');
-  const [pendingFloorId, setPendingFloorId] = useState<number | null>(null);
+  const [pendingExitScreen, setPendingExitScreen] = useState<Screen | null>(null);
 
   const floor = floors.find((candidate) => candidate.id === floorId) ?? floors[0];
   const today = new Date().toLocaleDateString('en-US', {
@@ -51,6 +57,14 @@ export default function App() {
   }, [floor.name, screen, activeSurvey]);
   const selectedFurnitureItems = furniture.filter((item) => selectedFurnitureIds.includes(item.id));
   const selectedFurniture = selectedFurnitureItems.length === 1 ? selectedFurnitureItems[0] : null;
+  const selectedSurveyRegion = regions.find(region => region.id === selectedRegion);
+  const selectedRegionFurnitureCount = selectedSurveyRegion
+    ? furniture.filter(item =>
+        regionContainsFurniture(selectedSurveyRegion, item)
+      ).length
+    : 0;
+  const highlightedSurveyFurnitureId =
+    hoveredSurveyFurnitureId ?? focusedSurveyFurnitureId;
 
   function updateFurnitureSelection(ids: string[]) {
     setSelectedFurnitureIds(ids);
@@ -72,6 +86,8 @@ export default function App() {
     const survey = createSurvey(surveyor, floor, startingFurniture);
     setActiveSurvey(survey);
     setFurniture(survey.furniture);
+    setSurveyProgressByFloor({});
+    setSurveyHasUnsavedChanges(false);
     updateFurnitureSelection([]);
     setSelectedRegion(undefined);
     setScreen('survey');
@@ -81,9 +97,18 @@ export default function App() {
   function persistActiveSurvey() {
     if (!activeSurvey) return;
     const completed = { ...activeSurvey, furniture: structuredClone(furniture) };
-    const updated = saveSurvey(completed);
+    let updated = getSavedSurveys();
+    for (const progress of Object.values(surveyProgressByFloor)) {
+      updated = saveSurvey({
+        ...progress.survey,
+        furniture: structuredClone(progress.furniture)
+      });
+    }
+    updated = saveSurvey(completed);
     setSurveys(updated);
     setActiveSurvey(completed);
+    setSurveyProgressByFloor({});
+    setSurveyHasUnsavedChanges(false);
     setNotice('Survey saved to this device');
   }
 
@@ -96,61 +121,63 @@ export default function App() {
 
   function switchFloor(nextFloorId: number) {
     const nextFloor = floors.find(item => item.id === nextFloorId) ?? floors[0];
-    setFloorId(nextFloor.id);
-    updateFurnitureSelection([]);
-    setSelectedRegion(undefined);
-    if (screen === 'survey') {
-      const published = loadPublishedLayout(nextFloor.name);
-      const startingFurniture = published?.furniture ?? getSavedLayouts()[nextFloor.name] ?? getInitialFurniture(nextFloor.name);
-      const nextSurvey = createSurvey(surveyor, nextFloor, startingFurniture);
-      setActiveSurvey(nextSurvey);
-      setFurniture(nextSurvey.furniture);
+    if (screen === 'survey' && activeSurvey) {
+      setSurveyProgressByFloor(current => ({
+        ...current,
+        [floorId]: {
+          survey: activeSurvey,
+          furniture: structuredClone(furniture)
+        }
+      }));
+      const savedProgress = surveyProgressByFloor[nextFloor.id];
+      if (savedProgress) {
+        setActiveSurvey(savedProgress.survey);
+        setFurniture(structuredClone(savedProgress.furniture));
+      } else {
+        const published = loadPublishedLayout(nextFloor.name);
+        const startingFurniture = published?.furniture ?? getSavedLayouts()[nextFloor.name] ?? getInitialFurniture(nextFloor.name);
+        const nextSurvey = createSurvey(surveyor, nextFloor, startingFurniture);
+        setActiveSurvey(nextSurvey);
+        setFurniture(nextSurvey.furniture);
+      }
+      updateFurnitureSelection([]);
+      setSelectedRegion(undefined);
     }
+    setFloorId(nextFloor.id);
   }
 
   function requestFloorChange(nextFloorId: number) {
     if (nextFloorId === floorId) return;
-    if (screen === 'survey' && activeSurvey) {
-      setPendingFloorId(nextFloorId);
+    switchFloor(nextFloorId);
+  }
+
+  function requestScreenChange(nextScreen: Screen) {
+    if (
+      screen === 'survey' &&
+      nextScreen !== 'survey' &&
+      surveyHasUnsavedChanges
+    ) {
+      setPendingExitScreen(nextScreen);
       return;
     }
-    switchFloor(nextFloorId);
+    setScreen(nextScreen);
   }
 
   /** Applies an edit to one furniture item without mutating the state held by the map. */
   function updateFurniture(itemId: string, updater: (current: FurnitureItem) => FurnitureItem) {
     setFurniture((current) => current.map((item) => item.id === itemId ? updater(item) : item));
+    setSurveyHasUnsavedChanges(true);
   }
 
   function applyToSelectedFurniture(updater: (item: FurnitureItem) => FurnitureItem) {
     setFurniture((current) => current.map((item) => selectedFurnitureIds.includes(item.id) ? updater(item) : item));
+    setSurveyHasUnsavedChanges(true);
   }
 
   function setSelectedOccupancy(occupied: boolean) {
     applyToSelectedFurniture((item) => ({
       ...item,
       seats: item.seats.map((seat) => ({ ...seat, occupied })),
-    }));
-  }
-
-  function setSelectedActivity(activity: string, enabled: boolean) {
-    applyToSelectedFurniture((item) => ({
-      ...item,
-      seats: item.seats.map((seat) => ({
-        ...seat,
-        activity: enabled
-          ? seat.activity.includes(activity) ? seat.activity : [...seat.activity, activity]
-          : seat.activity.filter((entry) => entry !== activity),
-      })),
-    }));
-  }
-
-  function setSelectedWhiteboardActivity(activity: string, enabled: boolean) {
-    applyToSelectedFurniture((item) => ({
-      ...item,
-      whiteboard: enabled
-        ? item.whiteboard.includes(activity) ? item.whiteboard : [...item.whiteboard, activity]
-        : item.whiteboard.filter((entry) => entry !== activity),
     }));
   }
 
@@ -210,7 +237,7 @@ export default function App() {
                 <div className="nav-caption">WORKSPACE</div>
                 <button
                   className={screen === 'home' ? 'nav-active' : ''}
-                  onClick={() => setScreen('home')}
+                  onClick={() => requestScreenChange('home')}
                 >
                   <IonIcon icon={homeOutline} /> Overview
                 </button>
@@ -223,30 +250,23 @@ export default function App() {
                 <div className="nav-caption nav-caption-spaced">DATA</div>
                 <button
                   className={screen === 'saved' ? 'nav-active' : ''}
-                  onClick={() => { setSurveys(getSavedSurveys()); setScreen('saved'); }}
+                  onClick={() => { setSurveys(getSavedSurveys()); requestScreenChange('saved'); }}
                 >
                   <IonIcon icon={searchOutline} /> Saved surveys
                 </button>
                 <button
                   className={screen === 'analysis' ? 'nav-active' : ''}
-                  onClick={() => setScreen('analysis')}
+                  onClick={() => requestScreenChange('analysis')}
                 >
                   <IonIcon icon={analyticsOutline} /> Survey analysis
                 </button>
                 <div className="nav-caption nav-caption-spaced">TOOLS</div>
                 <button
                   className={screen === 'layout' ? 'nav-active' : ''}
-                  onClick={() => setScreen('layout')}
+                  onClick={() => requestScreenChange('layout')}
                 >
                   <IonIcon icon={gridOutline} /> Layout builder
                 </button>
-                <div className="nav-help">
-                  <div className="help-icon">?</div>
-                  <strong>Need a hand?</strong>
-                  <p>
-                    Choose a tool to get started with your space observation.
-                  </p>
-                </div>
               </aside>
             )}
             <main
@@ -454,12 +474,12 @@ export default function App() {
               <>
                 <div className="page-heading compact">
                   <div>
-                    <button className="back-link" onClick={() => setScreen('home')}>
+                    <button className="back-link" onClick={() => requestScreenChange('home')}>
                       <IonIcon icon={arrowBackOutline}/> Back to overview
                     </button>
                     <div className="eyebrow">FIELD OBSERVATION</div>
                     <h1>New survey</h1>
-                    <p>Choose a floor, then select a space or furniture to record activity.</p>
+                    <p>Choose a floor, then select furniture to record seat occupancy.</p>
                   </div>
                   <div className="heading-actions">
                     <IonButton fill="outline" onClick={finishSurvey} disabled={!activeSurvey}>
@@ -471,7 +491,7 @@ export default function App() {
                   <section className="map-panel">
                     <div className="map-toolbar">
                       <div><strong>Floor plan</strong><span className="live-tag"><i/> Live survey</span></div>
-                      <IonSelect value={floorId} aria-label="Choose floor" interface="popover"
+                      <IonSelect className="floor-select" value={floorId} aria-label="Choose floor" interface="popover"
                         onIonChange={event => requestFloorChange(Number(event.detail.value))}>
                         {floors.map(option => (
                           <IonSelectOption key={option.id} value={option.id}>{option.name}</IonSelectOption>
@@ -485,6 +505,7 @@ export default function App() {
                       types={furnitureTypes}
                       selectedRegion={selectedRegion}
                       selectedFurnitureIds={selectedFurnitureIds}
+                      activeFurnitureId={highlightedSurveyFurnitureId}
                       editMode={false}
                       addMode={false}
                       onRegionSelect={region => {
@@ -493,7 +514,7 @@ export default function App() {
                       }}
                       onSelectionChange={ids => {
                         updateFurnitureSelection(ids);
-                        if (ids.length) setSelectedRegion(undefined);
+                        setSelectedRegion(undefined);
                       }}
                     />
                     <div className="map-foot">
@@ -503,61 +524,80 @@ export default function App() {
                     </div>
                   </section>
                   <aside className="detail-panel">
+                    <details className="survey-help">
+                      <summary>Need help?</summary>
+                      <ul>
+                        <li><strong>Select furniture:</strong> Click a marker to record which seats are occupied. Click another marker to change the selection.</li>
+                        <li><strong>Select multiple:</strong> Press and hold, then drag across markers. Batch controls apply to every selected item.</li>
+                        <li><strong>Select an area:</strong> Click a shaded area to see its name and furniture count.</li>
+                        <li><strong>Change floors:</strong> Use the floor selector above the map. Your work stays with its floor while switching.</li>
+                        <li><strong>Navigate:</strong> Use the mouse wheel or + / − to zoom. Select Fit, or click blank map space while zoomed in, to show the whole floor.</li>
+                        <li><strong>Save:</strong> Choose Save survey when you are ready to finish. Leaving with unsaved changes prompts you to save or discard.</li>
+                      </ul>
+                    </details>
                     <div className="panel-head">
                       <div className="eyebrow">OBSERVATION DETAILS</div>
-                      <h2>{selectedFurnitureIds.length > 1
+                      {(selectedFurnitureIds.length > 0 || selectedRegion) && (
+                        <h2>{selectedFurnitureIds.length > 1
                         ? `${selectedFurnitureIds.length} furniture pieces selected`
                         : selectedFurniture
                           ? furnitureTypes.find(type => type.ftype === selectedFurniture.typeId)?.name
                           : selectedRegion
                             ? regions.find(region => region.id === selectedRegion)?.name
-                            : 'Select a space'}</h2>
-                      <p>{selectedFurnitureIds.length > 1
-                        ? 'Apply occupancy and activity updates to all selected furniture.'
+                            : null}</h2>
+                      )}
+                      {(selectedFurnitureIds.length > 0 || selectedRegion) && (
+                        <p>{selectedFurnitureIds.length > 1
+                        ? 'Update seat occupancy for all selected furniture.'
                         : selectedFurniture
-                          ? 'Record who is using this furniture and what they are doing.'
+                          ? 'Mark seats as occupied or unoccupied.'
                           : selectedRegion
                             ? `${regions.find(region => region.id === selectedRegion)?.room ?? ''} · Select furniture to record occupancy.`
-                            : 'Click furniture markers to select one or more pieces.'}</p>
+                            : null}</p>
+                      )}
                     </div>
                     {selectedRegion && !selectedFurniture && (
                       <div className="region-card"><span className="region-dot"/>
-                        <div><strong>{regions.find(region => region.id === selectedRegion)?.name}</strong>
-                          <small>{regions.find(region => region.id === selectedRegion)?.room}</small></div>
+                        <div><strong>{selectedSurveyRegion?.name}</strong>
+                          <small>{selectedSurveyRegion?.room}</small>
+                          <small>{selectedRegionFurnitureCount} furniture {selectedRegionFurnitureCount === 1 ? 'item' : 'items'} in this area</small>
+                        </div>
                       </div>
                     )}
                     {selectedFurnitureIds.length > 1 && (
                       <div className="batch-editor">
+                        <section className="survey-selected-furniture">
+                          <strong>Selected furniture</strong>
+                          <div className="survey-selection-list" aria-label="Selected furniture">
+                            {selectedFurnitureItems.map(item => (
+                              <div
+                                className="survey-selection-row"
+                                key={item.id}
+                                onMouseEnter={() => setHoveredSurveyFurnitureId(item.id)}
+                                onMouseLeave={() => setHoveredSurveyFurnitureId(null)}
+                              >
+                                <button
+                                  type="button"
+                                  className="survey-selection-name"
+                                  title={furnitureTypes.find(type => type.ftype === item.typeId)?.name ?? 'Furniture'}
+                                  onFocus={() => setFocusedSurveyFurnitureId(item.id)}
+                                  onBlur={() => setFocusedSurveyFurnitureId(null)}
+                                >
+                                  {furnitureTypes.find(type => type.ftype === item.typeId)?.name ?? 'Furniture'}
+                                </button>
+                                <span className="survey-selection-seats">
+                                  <span>Seats</span>{item.seats.length}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
                         <div className="batch-group">
                           <strong>Seat occupancy</strong>
                           <div className="batch-buttons">
                             <button onClick={() => setSelectedOccupancy(true)}>Mark occupied</button>
                             <button onClick={() => setSelectedOccupancy(false)}>Mark unoccupied</button>
                           </div>
-                        </div>
-                        <div className="batch-group">
-                          <strong>Activities on all seats</strong>
-                          {ACTIVITIES.map(activity => (
-                            <div className="batch-row" key={activity}>
-                              <span>{activity}</span>
-                              <div className="batch-buttons">
-                                <button onClick={() => setSelectedActivity(activity, true)}>Add</button>
-                                <button onClick={() => setSelectedActivity(activity, false)}>Remove</button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="batch-group">
-                          <strong>Whiteboard use</strong>
-                          {BOARD_ACTIVITIES.map(activity => (
-                            <div className="batch-row" key={activity}>
-                              <span>{activity}</span>
-                              <div className="batch-buttons">
-                                <button onClick={() => setSelectedWhiteboardActivity(activity, true)}>Add</button>
-                                <button onClick={() => setSelectedWhiteboardActivity(activity, false)}>Remove</button>
-                              </div>
-                            </div>
-                          ))}
                         </div>
                         <button className="clear-selection" onClick={() => updateFurnitureSelection([])}>Clear selection</button>
                       </div>
@@ -582,33 +622,32 @@ export default function App() {
 
             {screen === 'layout' && (
               <>
-                <div className="page-heading compact">
-                  <div>
-                    <div className="eyebrow">SPACE PLANNING</div>
-                    <h1>Layout Builder</h1>
-                    <p>Draw areas, arrange furniture, and publish a default layout.</p>
-                  </div>
-                  <IonSelect
-                    aria-label="Choose layout floor"
-                    value={floorId}
-                    interface="popover"
-                    onIonChange={(event) => setFloorId(Number(event.detail.value))}
-                  >
-                    {floors.map((option) => (
-                      <IonSelectOption key={option.id} value={option.id}>
-                        {option.name}
-                      </IonSelectOption>
-                    ))}
-                  </IonSelect>
-                </div>
-                <LayoutBuilder
-                  key={floor.name}
-                  floorName={floor.name}
-                  initialRegions={getRegions(floor.name)}
-                  initialFurniture={getSavedLayouts()[floor.name] ?? getInitialFurniture(floor.name)}
-                  furnitureTypes={furnitureTypes}
-                  onPublished={() => setNotice('Default layout published for future surveys')}
-                />
+                <Suspense fallback={<div className="screen-loading" role="status">Loading layout builder…</div>}>
+                  <LayoutBuilder
+                    key={floor.name}
+                    floorName={floor.name}
+                    onBack={() => requestScreenChange('home')}
+                    initialRegions={getRegions(floor.name)}
+                    initialFurniture={getSavedLayouts()[floor.name] ?? getInitialFurniture(floor.name)}
+                    furnitureTypes={furnitureTypes}
+                    floorSelector={
+                      <IonSelect
+                        className="floor-select"
+                        aria-label="Choose layout floor"
+                        value={floorId}
+                        interface="popover"
+                        onIonChange={(event) => setFloorId(Number(event.detail.value))}
+                      >
+                        {floors.map((option) => (
+                          <IonSelectOption key={option.id} value={option.id}>
+                            {option.name}
+                          </IonSelectOption>
+                        ))}
+                      </IonSelect>
+                    }
+                    onPublished={() => setNotice('Default layout published for future surveys')}
+                  />
+                </Suspense>
               </>
             )}
 
@@ -616,33 +655,47 @@ export default function App() {
               {surveys.length ? <div className="survey-table full-table"><div className="table-head"><span>Survey</span><span>Surveyor</span><span>Occupancy</span><span>Date</span><span>Actions</span></div>{surveys.map((survey) => <SurveyRow key={survey.id} survey={survey} onView={viewSurvey} onExport={(format) => downloadSurvey(survey, format)}/>)}</div> : <div className="empty-state"><div>◷</div><h2>No saved surveys yet</h2><p>When you complete a survey, it will be saved here.</p><IonButton onClick={startSurvey}>Start a survey</IonButton></div>}
             </>}
 
-            {screen === 'analysis' && <SurveyAnalytics surveys={surveys} onStartSurvey={startSurvey} />}
+            {screen === 'analysis' && (
+              <Suspense fallback={<div className="screen-loading" role="status">Loading analytics…</div>}>
+                <SurveyAnalytics surveys={surveys} onStartSurvey={startSurvey} />
+              </Suspense>
+            )}
           </main>
         </div>
         </IonContent>
         <IonAlert
-          isOpen={pendingFloorId !== null}
-          header="Switch floors?"
-          message="Save this floor's survey before switching, discard it, or cancel to stay on this floor."
-          onDidDismiss={() => setPendingFloorId(null)}
+          isOpen={pendingExitScreen !== null}
+          header="Leave the active survey?"
+          message="You have unsaved observations. Save them before leaving, discard them, or stay on the survey."
+          onDidDismiss={() => setPendingExitScreen(null)}
           buttons={[
             {
-              text: 'Save',
+              text: 'Save and leave',
               handler: () => {
-                if (pendingFloorId !== null) {
+                if (pendingExitScreen !== null) {
                   persistActiveSurvey();
-                  switchFloor(pendingFloorId);
+                  setScreen(pendingExitScreen);
+                  setPendingExitScreen(null);
                 }
               },
             },
             {
-              text: 'Discard',
+              text: 'Discard and leave',
               role: 'destructive',
               handler: () => {
-                if (pendingFloorId !== null) switchFloor(pendingFloorId);
+                if (pendingExitScreen !== null) {
+                  setActiveSurvey(null);
+                  setFurniture([]);
+                  setSurveyProgressByFloor({});
+                  setSurveyHasUnsavedChanges(false);
+                  updateFurnitureSelection([]);
+                  setSelectedRegion(undefined);
+                  setScreen(pendingExitScreen);
+                  setPendingExitScreen(null);
+                }
               },
             },
-            { text: 'Cancel', role: 'cancel' },
+            { text: 'Stay', role: 'cancel' },
           ]}
         />
 <SurveyModal
@@ -669,19 +722,6 @@ function FurnitureEditor({
 }) {
   const type = types.find((entry) => entry.ftype === item.typeId);
   const occupiedCount = item.seats.filter((seat) => seat.occupied).length;
-
-  /** Updates one seat record immutably so React and saved snapshots remain in sync. */
-  function editSeat(
-    index: number,
-    updater: (seat: FurnitureItem['seats'][number]) => FurnitureItem['seats'][number]
-  ) {
-    onUpdate((current) => ({
-      ...current,
-      seats: current.seats.map((seat, seatIndex) =>
-        seatIndex === index ? updater(seat) : seat
-      ),
-    }));
-  }
 
   return (
     <div className="editor-content">
@@ -764,59 +804,32 @@ function FurnitureEditor({
             <button type="button" onClick={() => onUpdate(current => ({ ...current, seats: current.seats.map(seat => ({ ...seat, occupied: false })) }))}>Clear all</button>
           </div>
           <div className="seat-visual-grid" aria-label="Seats at selected furniture">
-            {item.seats.map((seat, index) => (
-              <button type="button" key={`${item.id}-${index}`} className={`seat-tile ${seat.occupied ? 'is-occupied' : ''}`}
-                aria-pressed={seat.occupied} aria-label={`Seat ${index + 1}: ${seat.occupied ? 'occupied' : 'unoccupied'}`}
-                onClick={() => editSeat(index, current => ({ ...current, occupied: !current.occupied }))}>
-                <span className="seat-tile-icon" aria-hidden="true">▣</span>
-                <span>Seat {index + 1}</span>
-                <small>{seat.occupied ? 'Occupied' : 'Empty'}</small>
-              </button>
-            ))}
-          </div>
-          <div className="seat-activity-editor">
-            <strong>Activities for occupied seats</strong>
-            <p>Select activities for individual occupied seats below.</p>
-            {item.seats.map((seat, index) => seat.occupied && (
-              <div className="seat-activity-row" key={`${item.id}-activities-${index}`}>
-                <strong>Seat {index + 1}</strong>
-                <div className="activity-options">
-                  {ACTIVITIES.map(activity => (
-                    <label key={activity}>
-                      <input type="checkbox" checked={seat.activity.includes(activity)}
-                        onChange={event => editSeat(index, current => ({
-                          ...current,
-                          activity: event.target.checked ? [...new Set([...current.activity, activity])] : current.activity.filter(entry => entry !== activity),
-                        }))} />
-                      <span>{activity}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
+            {item.seats.map((_, index) => {
+              const isOccupied = index < occupiedCount;
+              return (
+                <button
+                  type="button"
+                  key={`${item.id}-${index}`}
+                  className={`seat-tile ${isOccupied ? 'is-occupied' : ''}`}
+                  aria-pressed={isOccupied}
+                  aria-label={`Mark ${index + 1} ${index === 0 ? 'seat' : 'seats'} occupied`}
+                  onClick={() => onUpdate(current => ({
+                    ...current,
+                    seats: current.seats.map((currentSeat, seatIndex) => ({
+                      ...currentSeat,
+                      occupied: seatIndex <= index,
+                    })),
+                  }))}
+                >
+                  <span className="seat-tile-icon" aria-hidden="true">▣</span>
+                  <span>Seat {index + 1}</span>
+                  <small>{isOccupied ? 'Occupied' : 'Empty'}</small>
+                </button>
+              );
+            })}
           </div>
         </>
       )}
-      <div className="board-activities">
-        <strong>Whiteboard use</strong>
-        {BOARD_ACTIVITIES.map((activity) => (
-          <label key={activity}>
-            <input
-              type="checkbox"
-              checked={item.whiteboard.includes(activity)}
-              onChange={(event) =>
-                onUpdate((current) => ({
-                  ...current,
-                  whiteboard: event.target.checked
-                    ? [...current.whiteboard, activity]
-                    : current.whiteboard.filter((entry) => entry !== activity),
-                }))
-              }
-            />
-            <span>{activity}</span>
-          </label>
-        ))}
-      </div>
       <div className="editor-meta">
         <IonIcon icon={chairIcon} />
         <span>
@@ -874,13 +887,6 @@ function SurveyModal({
                   {item.seats.filter((seat) => seat.occupied).length} /{' '}
                   {item.seats.length} seats occupied
                 </span>
-                <small>
-                  {[
-                    ...new Set(
-                      item.seats.flatMap((seat) => seat.activity)
-                    ),
-                  ].join(', ') || 'No activities recorded'}
-                </small>
               </div>
             ))}
             <div className="export-actions">
