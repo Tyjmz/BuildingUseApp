@@ -48,8 +48,9 @@
 .occupancy-ring span {
   position: relative;
   color: #357f6d;
-  font-size: 9px;
+  font-size: 7px;
   font-weight: 700;
+  text-align: center;
 }
 .seat-heading {
   display: flex;

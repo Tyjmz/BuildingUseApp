@@ -300,19 +300,20 @@
 }
 
 .batch-buttons {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
 .batch-buttons button {
+  min-width: 0;
   border: 1px solid #dce8e1;
   border-radius: 5px;
   padding: 5px 7px;
   background: #fff;
   color: #357765;
   font-size: 9px;
+  line-height: 1.2;
   cursor: pointer;
 }
 
@@ -485,6 +486,18 @@
 .panel-footer > span {
   margin-left: auto;
   white-space: nowrap;
+}
+.save-status {
+  font-size: 10px;
+}
+.save-status-saving {
+  color: #7a8982;
+}
+.save-status-failed {
+  color: #b83c36;
+}
+.save-status-failed .privacy-dot {
+  background: #b83c36;
 }
 .delete-selected-button {
   height: 25px;

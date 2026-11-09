@@ -1,6 +1,46 @@
 /* Dashboard and saved surveys */
 
 /* Dashboard cards and table modules */
+.draft-recovery {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid #c9ded4;
+  border-radius: 10px;
+  background: #f0f7f3;
+}
+.draft-recovery > div {
+  display: grid;
+  gap: 4px;
+  margin-right: auto;
+}
+.draft-recovery strong {
+  color: #284a3f;
+  font-size: 13px;
+}
+.draft-recovery span {
+  color: #718179;
+  font-size: 11px;
+}
+.draft-recovery button {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid #176b5e;
+  border-radius: 7px;
+  background: #176b5e;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.draft-recovery button.draft-discard {
+  background: #fff;
+  color: #52635b;
+  border-color: #d3ded7;
+}
+
 .welcome-card {
   height: 220px;
   border-radius: 15px;
@@ -10,6 +50,16 @@
   overflow: hidden;
   padding: 31px 35px;
   color: #fff;
+}
+
+@media (max-width: 720px) {
+  .draft-recovery {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .draft-recovery > div {
+    margin: 0 0 3px;
+  }
 }
 .welcome-card > div:first-child {
   z-index: 1;
