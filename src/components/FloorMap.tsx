@@ -1,11 +1,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent, WheelEvent } from 'react';
+import type { PointerEvent } from 'react';
 import type {
   FurnitureItem,
   FurnitureType,
   Region
 } from '../services/spaceUseService';
+import { getSeatObservation } from '../services/seatObservation';
 
 type Point = { x: number; y: number };
 type View = { x: number; y: number; w: number; h: number };
@@ -52,6 +53,8 @@ export default function FloorMap(props: Props) {
   const [view, setView] = useState<View>(FULL);
   const viewRef = useRef(view);
   viewRef.current = view;
+  const areaZoom = useRef<{ regionId: string; returnView: View } | null>(null);
+  const animationFrame = useRef<number | null>(null);
 
   const [selectionBox, setSelectionBox] =
     useState<View | null>(null);
@@ -71,6 +74,7 @@ export default function FloorMap(props: Props) {
     regionId?: string;
     moved: boolean;
   }>(null);
+  const holdSelectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const touches = useRef(new Map<number, Point>());
 
@@ -81,10 +85,21 @@ export default function FloorMap(props: Props) {
   }>(null);
 
   useEffect(() => {
+    if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+    animationFrame.current = null;
+    areaZoom.current = null;
     setView(FULL);
     gesture.current = null;
+    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+    holdSelectTimer.current = null;
     touches.current.clear();
     pinch.current = null;
+    return () => {
+      if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+      holdSelectTimer.current = null;
+      if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+      animationFrame.current = null;
+    };
   }, [props.floorName]);
 
   // Convert screen coordinates to SVG floor coordinates.
@@ -104,6 +119,8 @@ export default function FloorMap(props: Props) {
   }
 
   function zoom(factor: number, anchor: Point) {
+    if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+    animationFrame.current = null;
     setView(old => {
       const w = clamp(old.w / factor, MIN_W, FULL.w);
       const ratio = w / old.w;
@@ -117,7 +134,34 @@ export default function FloorMap(props: Props) {
     });
   }
 
-  function wheel(e: WheelEvent<SVGSVGElement>) {
+  function animateView(target: View) {
+    if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+    const start = { ...viewRef.current };
+    const beganAt = performance.now();
+    const duration = 320;
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - beganAt) / duration);
+      const eased = 1 - (1 - progress) ** 3;
+      const next = {
+        x: start.x + (target.x - start.x) * eased,
+        y: start.y + (target.y - start.y) * eased,
+        w: start.w + (target.w - start.w) * eased,
+        h: start.h + (target.h - start.h) * eased
+      };
+      viewRef.current = next;
+      setView(next);
+      if (progress < 1) {
+        animationFrame.current = requestAnimationFrame(tick);
+      } else {
+        animationFrame.current = null;
+      }
+    };
+
+    animationFrame.current = requestAnimationFrame(tick);
+  }
+
+  function wheel(e: WheelEvent) {
     e.preventDefault();
 
     zoom(
@@ -125,6 +169,13 @@ export default function FloorMap(props: Props) {
       point(e.clientX, e.clientY)
     );
   }
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    svg.addEventListener('wheel', wheel, { passive: false });
+    return () => svg.removeEventListener('wheel', wheel);
+  }, [props.floorName]);
 
   function focusRegion(region: Region) {
     const xs = region.points.map(p => p.x);
@@ -145,7 +196,7 @@ export default function FloorMap(props: Props) {
       FULL.w
     );
 
-    setView(constrain({
+    animateView(constrain({
       x: (minX + maxX - w) / 2,
       y: (minY + maxY - w * 360 / 550) / 2,
       w,
@@ -166,6 +217,12 @@ export default function FloorMap(props: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (touches.current.size === 2) {
+      if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+      holdSelectTimer.current = null;
+      if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+      animationFrame.current = null;
+      setDragDelta({ x: 0, y: 0 });
+      setSelectionBox(null);
       const [a, b] = [...touches.current.values()];
 
       pinch.current = {
@@ -214,6 +271,18 @@ export default function FloorMap(props: Props) {
       regionId,
       moved: false
     };
+
+    holdSelectTimer.current = setTimeout(() => {
+      const current = gesture.current;
+      if (current?.id !== e.pointerId || current.moved) return;
+      current.kind = 'select';
+      setSelectionBox({
+        x: current.start.x,
+        y: current.start.y,
+        w: 0,
+        h: 0
+      });
+    }, 450);
   }
 
   function move(e: PointerEvent<SVGSVGElement>) {
@@ -261,8 +330,17 @@ export default function FloorMap(props: Props) {
     const dx = p.x - g.start.x;
     const dy = p.y - g.start.y;
 
-    if (Math.hypot(dx, dy) > 3) {
+    if (Math.hypot(
+      e.clientX - g.screenStart.x,
+      e.clientY - g.screenStart.y
+    ) > 6) {
       g.moved = true;
+      if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+      animationFrame.current = null;
+      if (holdSelectTimer.current) {
+        clearTimeout(holdSelectTimer.current);
+        holdSelectTimer.current = null;
+      }
     }
 
     if (!g.moved) return;
@@ -298,6 +376,8 @@ export default function FloorMap(props: Props) {
   }
 
   function up(e: PointerEvent<SVGSVGElement>) {
+    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+    holdSelectTimer.current = null;
     touches.current.delete(e.pointerId);
 
     if (pinch.current) {
@@ -331,38 +411,38 @@ export default function FloorMap(props: Props) {
         const y1 = Math.min(p.y, g.start.y);
         const y2 = Math.max(p.y, g.start.y);
 
-        props.onSelectionChange(
-          props.furniture
-            .filter(f =>
-              f.x >= x1 &&
-              f.x <= x2 &&
-              360 - f.y >= y1 &&
-              360 - f.y <= y2
-            )
-            .map(f => f.id)
-        );
+        const selectedIds = props.furniture
+          .filter(f =>
+            f.x >= x1 &&
+            f.x <= x2 &&
+            360 - f.y >= y1 &&
+            360 - f.y <= y2
+          )
+          .map(f => f.id);
+        if (g.itemId) selectedIds.push(g.itemId);
+        props.onSelectionChange([...new Set(selectedIds)]);
       }
     } else if (g.itemId) {
-      props.onSelectionChange(
-        props.editMode
-          ? [g.itemId]
-          : props.selectedFurnitureIds.includes(g.itemId)
-            ? props.selectedFurnitureIds.filter(
-                id => id !== g.itemId
-              )
-            : [
-                ...props.selectedFurnitureIds,
-                g.itemId
-              ]
-      );
+      const isOnlySelected = props.selectedFurnitureIds.length === 1
+        && props.selectedFurnitureIds[0] === g.itemId;
+      props.onSelectionChange(isOnlySelected ? [] : [g.itemId]);
     } else if (g.regionId) {
       const region = props.regions.find(
         r => r.id === g.regionId
       );
 
       if (region) {
-        props.onRegionSelect(region);
-        focusRegion(region);
+        const currentAreaZoom = areaZoom.current;
+        if (currentAreaZoom?.regionId === region.id) {
+          props.onRegionSelect(region);
+        } else {
+          areaZoom.current = {
+            regionId: region.id,
+            returnView: currentAreaZoom?.returnView ?? { ...viewRef.current }
+          };
+          props.onRegionSelect(region);
+          focusRegion(region);
+        }
       }
     } else if (
       props.editMode &&
@@ -375,6 +455,13 @@ export default function FloorMap(props: Props) {
       });
     } else {
       props.onSelectionChange([]);
+      if (areaZoom.current) {
+        const returnView = areaZoom.current.returnView;
+        areaZoom.current = null;
+        animateView(returnView);
+      } else if (viewRef.current.w < FULL.w) {
+        animateView(FULL);
+      }
     }
 
     setDragDelta({ x: 0, y: 0 });
@@ -382,6 +469,8 @@ export default function FloorMap(props: Props) {
   }
 
   function cancel(e: PointerEvent<SVGSVGElement>) {
+    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
+    holdSelectTimer.current = null;
     touches.current.delete(e.pointerId);
     gesture.current = null;
     pinch.current = null;
@@ -390,31 +479,36 @@ export default function FloorMap(props: Props) {
     setSelectionBox(null);
   }
 
-  // Calculate nearest furniture distances.
-  const density = useMemo(
-    () =>
-      props.furniture.map(item => {
-        const nearest = props.furniture
-          .filter(other => other.id !== item.id)
-          .reduce(
-            (d, other) =>
-              Math.min(
-                d,
-                Math.hypot(
-                  other.x - item.x,
-                  other.y - item.y
-                )
-              ),
-            Infinity
-          );
-
-        return {
-          id: item.id,
-          nearest
-        };
-      }),
-    [props.furniture]
+  const selectedFurnitureIdSet = useMemo(
+    () => new Set(props.selectedFurnitureIds),
+    [props.selectedFurnitureIds]
   );
+  const furnitureTypeNamesById = useMemo(
+    () => new Map(props.types.map(type => [type.ftype, type.name])),
+    [props.types]
+  );
+  const nearestFurnitureDistanceById = useMemo(() => {
+    const distances = new Map<string, number>();
+    props.furniture.forEach(item => distances.set(item.id, Infinity));
+
+    for (let i = 0; i < props.furniture.length; i++) {
+      const current = props.furniture[i];
+
+      for (let j = i + 1; j < props.furniture.length; j++) {
+        const other = props.furniture[j];
+        const distance = Math.hypot(other.x - current.x, other.y - current.y);
+
+        if (distance < (distances.get(current.id) ?? Infinity)) {
+          distances.set(current.id, distance);
+        }
+        if (distance < (distances.get(other.id) ?? Infinity)) {
+          distances.set(other.id, distance);
+        }
+      }
+    }
+
+    return distances;
+  }, [props.furniture]);
 
   const zoomLevel = FULL.w / view.w;
 
@@ -429,7 +523,6 @@ export default function FloorMap(props: Props) {
           props.editMode ? 'map-overlay-edit' : ''
         }`}
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-        onWheel={wheel}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
@@ -461,33 +554,20 @@ export default function FloorMap(props: Props) {
 
         {props.furniture.map(item => {
           const occupied = item.seats.filter(
-            s => s.occupied
+            seat => getSeatObservation(seat) === 'occupied'
+          ).length;
+          const observed = item.seats.filter(
+            seat => getSeatObservation(seat) !== 'not-observed'
           ).length;
 
-          const selected =
-            props.selectedFurnitureIds.includes(item.id);
+          const selected = selectedFurnitureIdSet.has(item.id);
 
-          const close =
-            density.find(d => d.id === item.id)
-              ?.nearest ?? Infinity;
-
-         /* const r = Math.min(
-            9 / zoomLevel,
-            close * 0.38
-          );
-
-          const detailed =
-            zoomLevel >= 2.3 &&
-            close * zoomLevel >= 24;
-           */
+          const close = nearestFurnitureDistanceById.get(item.id) ?? Infinity;
           const r = Math.max(3 / zoomLevel,
-            Math.min(10 / zoomLevel, close * 0.38) 
+            Math.min(10 / zoomLevel, close * 0.38)
           );
 
-          const label =
-            props.types.find(
-              t => t.ftype === item.typeId
-            )?.name ?? 'Furniture';
+          const label = furnitureTypeNamesById.get(item.typeId) ?? 'Furniture';
 
           return (
             <g
@@ -519,6 +599,12 @@ export default function FloorMap(props: Props) {
                   fill="none"
                   stroke="#176b5e"
                   strokeWidth={2 / zoomLevel}
+                />
+              )}
+              {props.activeFurnitureId === item.id && (
+                <circle
+                  className="marker-detail-halo"
+                  r={r + 6 / zoomLevel}
                 />
               )}
 
@@ -553,7 +639,7 @@ export default function FloorMap(props: Props) {
           fill: selected ? '#ffffff' : '#176b5e'
         }}
       >
-        {occupied}
+        {observed ? `${occupied}/${observed}` : '—'}
       </text>
 
       {/* Invisible click target */}
@@ -566,7 +652,7 @@ export default function FloorMap(props: Props) {
   );
 })()}
               <title>
-                {label}: {occupied}/{item.seats.length} occupied
+                {label}: {observed ? `${occupied} occupied of ${observed} observed` : 'No seats observed'} (${item.seats.length} seats)
               </title>
             </g>
           );
@@ -616,7 +702,12 @@ export default function FloorMap(props: Props) {
         <button
           type="button"
           aria-label="Reset zoom"
-          onClick={() => setView(FULL)}
+          onClick={() => {
+            areaZoom.current = null;
+            if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
+            animationFrame.current = null;
+            setView(FULL);
+          }}
         >
           Fit
         </button>

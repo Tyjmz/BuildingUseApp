@@ -3,11 +3,13 @@ import floorPlanData from '../data/floorplans.json';
 import areaData from '../data/areas.json';
 import furnitureTypes from '../data/furniture.json';
 import defaultLayout from '../data/default-layout.json';
+import { getSeatObservation, setSeatObservation } from './seatObservation.ts';
+import type { SeatObservation } from './seatObservation.ts';
 
 /** The application uses these small, stable interfaces so screens do not depend on file formats. */
 export type Floor = { id: number; name: string; image: string };
 export type Region = { id: string; name: string; room: string; points: { x: number; y: number }[] };
-export type SeatRecord = { occupied: boolean; activity: string[] };
+export type SeatRecord = { occupied: boolean; observation?: SeatObservation; activity: string[] };
 export type FurnitureItem = { id: string; x: number; y: number; typeId: number; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
 export type Survey = {
   id: string;
@@ -69,7 +71,7 @@ export function getInitialFurniture(floorName: string): FurnitureItem[] {
     const typeId = definition ? requestedTypeId : 1;
     return {
       id: `f-${item.fid}`, x: Number(item.x), y: Number(item.y), typeId,
-      seats: Array.from({ length: Number(item.num_seats ?? definition?.seats ?? 1) }, () => ({ occupied: false, activity: [] })),
+      seats: Array.from({ length: Number(item.num_seats ?? definition?.seats ?? 1) }, () => ({ occupied: false, observation: 'not-observed' as const, activity: [] })),
       whiteboard: [],
     };
   });
@@ -78,13 +80,52 @@ export function getInitialFurniture(floorName: string): FurnitureItem[] {
 
 /** Reads saved surveys and safely falls back to an empty list if browser storage is unavailable. */
 export function getSavedSurveys(): Survey[] {
-  try { return JSON.parse(localStorage.getItem(SAVED_SURVEYS_KEY) ?? '[]') as Survey[]; } catch { return []; }
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(SAVED_SURVEYS_KEY) ?? '[]');
+    return Array.isArray(saved)
+      ? saved.filter(isSurveyRecord).map(normalizeSurvey)
+      : [];
+  } catch { return []; }
+}
+
+function isSurveyRecord(value: unknown): value is Survey {
+  if (!value || typeof value !== 'object') return false;
+  const survey = value as Partial<Survey>;
+  return typeof survey.id === 'string' &&
+    typeof survey.title === 'string' &&
+    typeof survey.surveyor === 'string' &&
+    typeof survey.createdAt === 'string' &&
+    typeof survey.floorId === 'number' &&
+    typeof survey.floorName === 'string' &&
+    Array.isArray(survey.furniture);
+}
+
+function normalizeSurvey(survey: Survey): Survey {
+  return {
+    ...survey,
+    furniture: survey.furniture
+      .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.seats))
+      .map((item) => ({
+        ...item,
+        whiteboard: Array.isArray(item.whiteboard) ? item.whiteboard : [],
+        seats: item.seats
+          .filter((seat) => seat && typeof seat.occupied === 'boolean')
+          .map((seat) => {
+            const normalized = {
+              ...seat,
+              activity: Array.isArray(seat.activity) ? seat.activity : []
+            };
+            return setSeatObservation(normalized, getSeatObservation(seat));
+          })
+      }))
+  };
 }
 
 /** Stores one completed floor survey, replacing an existing copy with the same ID. */
 export function saveSurvey(survey: Survey): Survey[] {
-  const surveys = getSavedSurveys().filter((saved) => saved.id !== survey.id);
-  surveys.unshift(survey);
+  const normalized = normalizeSurvey(survey);
+  const surveys = getSavedSurveys().filter((saved) => saved.id !== normalized.id);
+  surveys.unshift(normalized);
   localStorage.setItem(SAVED_SURVEYS_KEY, JSON.stringify(surveys));
   return surveys;
 }
@@ -93,13 +134,7 @@ export function saveSurvey(survey: Survey): Survey[] {
 export function importSurveys(jsonText: string): Survey[] {
   const decoded: unknown = JSON.parse(jsonText);
   const candidates = Array.isArray(decoded) ? decoded : [decoded];
-  const incoming = candidates.filter((value): value is Survey => {
-    if (!value || typeof value !== 'object') return false;
-    const record = value as Partial<Survey>;
-    return typeof record.id === 'string' && typeof record.title === 'string' &&
-      typeof record.surveyor === 'string' && typeof record.floorName === 'string' &&
-      Array.isArray(record.furniture);
-  });
+  const incoming = candidates.filter(isSurveyRecord).map(normalizeSurvey);
   const merged = [...incoming, ...getSavedSurveys().filter((saved) => !incoming.some((item) => item.id === saved.id))];
   localStorage.setItem(SAVED_SURVEYS_KEY, JSON.stringify(merged));
   return merged;
@@ -127,26 +162,43 @@ export function createSurvey(surveyor: string, floor: Floor, furniture: Furnitur
     id: `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
     title: `${floor.name} · ${now.toLocaleDateString()}`,
     surveyor, createdAt: now.toISOString(), floorId: floor.id, floorName: floor.name,
-    furniture: structuredClone(furniture),
+    furniture: structuredClone(furniture).map((item) => ({
+      ...item,
+        seats: item.seats.map((seat) =>
+          setSeatObservation({ ...seat, activity: [] }, 'not-observed')
+        )
+    })),
   };
 }
 
 /** Calculates summary counts consistently for dashboard cards, saved surveys, and analysis. */
 export function summarizeSurvey(survey: Survey) {
   const seats = survey.furniture.flatMap((item) => item.seats);
-  const occupied = seats.filter((seat) => seat.occupied).length;
+  const observed = seats.filter((seat) => getSeatObservation(seat) !== 'not-observed').length;
+  const occupied = seats.filter((seat) => getSeatObservation(seat) === 'occupied').length;
   const roomOccupants = survey.furniture.reduce((sum, item) => sum + Number(item.roomOccupants ?? 0), 0);
-  return { furnitureCount: survey.furniture.length, seats: seats.length, occupied: occupied + roomOccupants, occupancy: seats.length ? Math.round((occupied / seats.length) * 100) : 0 };
+  return {
+    furnitureCount: survey.furniture.length,
+    seats: seats.length,
+    observed,
+    occupied: occupied + roomOccupants,
+    occupancy: observed ? Math.round((occupied / observed) * 100) : null
+  };
 }
 
 /** Triggers a browser download while keeping export mechanics outside screen components. */
 export function downloadSurvey(survey: Survey, format: 'json' | 'csv' = 'json'): void {
+  const normalizedSurvey = normalizeSurvey(survey);
   const rows = survey.furniture.flatMap((item) => item.seats.map((seat, index) => ({
     survey: survey.title, surveyor: survey.surveyor, floor: survey.floorName, furnitureId: item.id,
     furniture: getFurnitureTypes().find((type) => type.ftype === item.typeId)?.name ?? 'Furniture',
-    seat: index + 1, occupied: seat.occupied, activities: seat.activity.join('; '),
+    seat: index + 1,
+    observation: getSeatObservation(seat),
+    observed: getSeatObservation(seat) !== 'not-observed',
+    occupied: getSeatObservation(seat) === 'occupied',
+    activities: seat.activity.join('; '),
   })));
-  const text = format === 'json' ? JSON.stringify(survey, null, 2) : [Object.keys(rows[0] ?? { survey: '', surveyor: '', floor: '', furnitureId: '', furniture: '', seat: '', occupied: '', activities: '' }).join(','), ...rows.map((row) => Object.values(row).map((value) => `"${String(value).replace(/"/g, '""')}"`).join(','))].join('\n');
+  const text = format === 'json' ? JSON.stringify(normalizedSurvey, null, 2) : [Object.keys(rows[0] ?? { survey: '', surveyor: '', floor: '', furnitureId: '', furniture: '', seat: '', observation: '', observed: '', occupied: '', activities: '' }).join(','), ...rows.map((row) => Object.values(row).map((value) => `"${String(value).replace(/"/g, '""')}"`).join(','))].join('\n');
   const blob = new Blob([text], { type: format === 'json' ? 'application/json' : 'text/csv' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob); link.download = `${survey.title.replace(/[^a-z0-9]+/gi, '-')}.${format}`;
@@ -176,4 +228,3 @@ export function getActiveFloorLayout(floorName: string) {
     )
   };
 }
-

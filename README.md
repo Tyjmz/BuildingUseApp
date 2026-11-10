@@ -19,13 +19,13 @@ For a production bundle, run `npm run build`. The Ionic React app can be wrapped
 - `src/data/` contains the original floor, area, furniture, and sample layout data.
 - `public/assets/` contains the original floorplans, logo, and furniture assets.
 
-Surveys and customized furniture layouts are saved to browser `localStorage`, behind service functions so a different storage provider can be introduced without changing screens. JSON imports accept surveys previously exported by this Ionic app. Survey exports are available as JSON and CSV.
+Completed surveys, in-progress survey drafts, and customized furniture layouts are stored separately in browser `localStorage`. Survey drafts are debounced and can be resumed or discarded after reopening the app. JSON imports accept surveys previously exported by this Ionic app. Survey exports are available as JSON and CSV.
 
 ## Main workflows
 
 1. Enter the surveyor name.
-2. Start a survey, choose a floor, select an area or furniture marker, and record occupancy and activities.
+2. Start or resume a survey, choose a floor, select an area or furniture marker, and record each seat as not observed, unoccupied, or occupied.
 3. Save, review, export, or compare surveys.
 4. Open Layout Builder to place or remove furniture and save the floor layout.
 
-The imported historical layout contains pre-positioned furniture for each of the three included floors. The editor currently supports placing and removing furniture; drawing new room polygons and adding uploaded floorplans are not included in this recreation.
+The imported historical layout contains pre-positioned furniture for each of the three included floors. Layout Builder supports placing and removing furniture and editing room areas. Adding uploaded floorplans is not included in this recreation.
