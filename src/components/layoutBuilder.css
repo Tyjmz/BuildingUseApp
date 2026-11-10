@@ -347,6 +347,26 @@
   border-color: #f0caca;
 }
 
+.stage2-vertex-handle {
+  cursor: grab;
+}
+
+.stage2-vertex-handle:active {
+  cursor: grabbing;
+}
+
+.stage2-vertex-hit-area {
+  fill: transparent;
+  pointer-events: all;
+}
+
+.stage2-vertex-visible {
+  fill: #fff;
+  stroke: #176b5e;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 .stage2-draw-actions {
   position: absolute;
   bottom: 12px;
@@ -359,6 +379,69 @@
   align-items: center;
   border-radius: var(--radius-control);
   font-size: 12px;
+}
+
+.stage2-draw-start {
+  fill: #fff3bd;
+  stroke: #8a5b00;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.stage2-draw-start-center {
+  fill: #8a5b00;
+  pointer-events: none;
+}
+
+.stage2-area-name-dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 16px 48px #173d3733;
+}
+
+.stage2-area-name-dialog::backdrop {
+  background: #10251f80;
+}
+
+.stage2-area-name-dialog form {
+  display: grid;
+  gap: 12px;
+  padding: 22px;
+}
+
+.stage2-area-name-dialog h2 {
+  margin: 0;
+  color: var(--text-heading);
+  font-size: 18px;
+}
+
+.stage2-area-name-dialog label {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: var(--font-weight-bold);
+}
+
+.stage2-area-name-dialog input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+}
+
+.stage2-area-name-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 @media (max-width: 900px) {

@@ -1,7 +1,7 @@
 
 import './layoutBuilder.css';
 import { useEffect, useRef, useState } from 'react';
-import type { PointerEvent, ReactNode, WheelEvent } from 'react';
+import type { FormEvent, PointerEvent, ReactNode } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
 import { saveOutline } from 'ionicons/icons';
 
@@ -23,9 +23,13 @@ import {
 type Mode = 'select' | 'draw' | 'furniture' | 'vertices';
 type Point = { x: number; y: number };
 type View = { x: number; y: number; w: number; h: number };
+type AreaNameRequest =
+  | { kind: 'create'; points: Point[] }
+  | { kind: 'rename'; regionId: string };
 
 const FULL_VIEW: View = { x: 0, y: 0, w: 550, h: 360 };
 const MIN_VIEW_WIDTH = 110;
+const CLOSE_AREA_TOLERANCE_PX = 14;
 
 type Props = {
   floorName: string;
@@ -62,6 +66,8 @@ export default function LayoutBuilder({
   const [focusedFurnitureId, setFocusedFurnitureId] = useState<string | null>(null);
   const [typeId, setTypeId] = useState(furnitureTypes[0]?.ftype ?? 1);
   const [points, setPoints] = useState<Point[]>([]);
+  const [areaNameRequest, setAreaNameRequest] = useState<AreaNameRequest | null>(null);
+  const [areaName, setAreaName] = useState('');
   const [notice, setNotice] = useState('');
   const [view, setView] = useState<View>(FULL_VIEW);
   const [selectionBox, setSelectionBox] = useState<View | null>(null);
@@ -70,6 +76,8 @@ export default function LayoutBuilder({
   const [redo, setRedo] = useState<LayoutDocument[]>([]);
 
   const svgRef = useRef<SVGSVGElement>(null);
+  const areaNameDialogRef = useRef<HTMLDialogElement>(null);
+  const areaNameInputRef = useRef<HTMLInputElement>(null);
   const selectionGestureRef = useRef<{
     pointerId: number;
     start: Point;
@@ -106,6 +114,19 @@ export default function LayoutBuilder({
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
     selectionHoldTimerRef.current = null;
   }, [floorName]);
+
+  useEffect(() => {
+    const dialog = areaNameDialogRef.current;
+    if (!dialog) return;
+
+    if (areaNameRequest && !dialog.open) {
+      dialog.showModal();
+      areaNameInputRef.current?.focus();
+      areaNameInputRef.current?.select();
+    } else if (!areaNameRequest && dialog.open) {
+      dialog.close();
+    }
+  }, [areaNameRequest]);
 
   function commit(next: LayoutDocument) {
     setUndo(history => [...history.slice(-49), clone(doc)]);
@@ -213,31 +234,24 @@ export default function LayoutBuilder({
     focusRegion(region, view.w / 1.3);
   }
 
-  function handleWheel(e: WheelEvent<SVGSVGElement>) {
-    e.preventDefault();
-    zoom(Math.exp(-e.deltaY * 0.0012), svgPoint(e.clientX, e.clientY));
-  }
-
   function finishArea() {
     if (points.length < 3) {
       setNotice('Draw at least three corners.');
       return;
     }
 
-    const name = window.prompt(
-      'Name this area',
-      `New area ${doc.regions.length + 1}`
-    )?.trim();
+    setAreaName(`New area ${doc.regions.length + 1}`);
+    setAreaNameRequest({ kind: 'create', points: clone(points) });
+  }
 
-    if (!name) return;
-
+  function createArea(name: string, areaPoints: Point[]) {
     const id = makeId();
 
     const region: Region = {
       id,
       name,
       room: name,
-      points: clone(points)
+      points: clone(areaPoints)
     };
 
     commit({
@@ -250,6 +264,39 @@ export default function LayoutBuilder({
     setSelectedFurnitureIds([]);
     setMode('select');
     setNotice(`Area "${name}" created.`);
+  }
+
+  function closeAreaNameDialog() {
+    setAreaNameRequest(null);
+    setAreaName('');
+  }
+
+  function submitAreaName(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const name = areaName.trim();
+    if (!name) {
+      if (areaNameRequest?.kind === 'create') {
+        setNotice('Enter a name to create the area. You can continue drawing or cancel the shape.');
+      }
+      closeAreaNameDialog();
+      return;
+    }
+
+    if (areaNameRequest?.kind === 'create') {
+      createArea(name, areaNameRequest.points);
+    } else if (areaNameRequest?.kind === 'rename') {
+      commit({
+        ...doc,
+        regions: doc.regions.map(region =>
+          region.id === areaNameRequest.regionId
+            ? { ...region, name, room: name }
+            : region
+        )
+      });
+      setNotice('Area renamed.');
+    }
+
+    closeAreaNameDialog();
   }
 
   function addFurniture(p: Point) {
@@ -320,6 +367,20 @@ export default function LayoutBuilder({
     const p = point(e);
 
     if (mode === 'draw') {
+      const svgWidth = svgRef.current?.clientWidth ?? 0;
+      const closeTolerance = svgWidth > 0
+        ? CLOSE_AREA_TOLERANCE_PX * view.w / svgWidth
+        : 0;
+      if (
+        points.length >= 3 &&
+        closeTolerance > 0 &&
+        Math.hypot(p.x - points[0].x, p.y - points[0].y) <= closeTolerance
+      ) {
+        // SVG polygons close implicitly, so the click closes without adding a duplicate vertex.
+        finishArea();
+        return;
+      }
+
       setPoints(prev => [...prev, p]);
       return;
     }
@@ -541,19 +602,8 @@ export default function LayoutBuilder({
     const region = doc.regions.find(r => r.id === selectedRegion);
     if (!region) return;
 
-    const name = window.prompt('Area name', region.name)?.trim();
-
-    if (name) {
-      commit({
-        ...doc,
-        regions: doc.regions.map(r =>
-          r.id === region.id
-            ? { ...r, name, room: name }
-            : r
-        )
-      });
-      setNotice('Area renamed.');
-    }
+    setAreaName(region.name);
+    setAreaNameRequest({ kind: 'rename', regionId: region.id });
   }
 
   function deleteSelected() {
@@ -628,6 +678,31 @@ export default function LayoutBuilder({
     .filter((item): item is FurnitureItem => Boolean(item));
   const highlightedFurnitureId = hoveredFurnitureId ?? focusedFurnitureId;
   const zoomLevel = FULL_VIEW.w / view.w;
+  const svgScale = (svgRef.current?.clientWidth || FULL_VIEW.w) / view.w;
+  const screenSize = (pixels: number) => pixels / svgScale;
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    function handleWheel(e: globalThis.WheelEvent) {
+      const bounds = svgRef.current?.getBoundingClientRect();
+      if (!bounds) return;
+
+      if (
+        e.clientX < bounds.left ||
+        e.clientX > bounds.right ||
+        e.clientY < bounds.top ||
+        e.clientY > bounds.bottom
+      ) return;
+
+      e.preventDefault();
+      zoom(Math.exp(-e.deltaY * 0.0012), svgPoint(e.clientX, e.clientY));
+    }
+
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', handleWheel);
+  }, []);
 
   return (
     <>
@@ -686,7 +761,6 @@ export default function LayoutBuilder({
           <svg
             ref={svgRef}
             viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-            onWheel={handleWheel}
             onPointerDown={handleSurfacePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={endDrag}
@@ -777,33 +851,59 @@ export default function LayoutBuilder({
                 .filter(r => r.id === selectedRegion)
                 .flatMap(region =>
                   region.points.map((p, index) => (
-                    <circle
+                    <g
                       key={`${region.id}-${index}`}
                       data-object="vertex"
-                      cx={p.x}
-                      cy={360 - p.y}
-                      r="5"
-                      fill="white"
-                      stroke="#176b5e"
-                      strokeWidth="2"
+                      className="stage2-vertex-handle"
                       onPointerDown={e =>
                         startDrag(e, 'vertex', region.id, index)
                       }
-                    />
+                    >
+                      <circle
+                        className="stage2-vertex-hit-area"
+                        cx={p.x}
+                        cy={360 - p.y}
+                        r={screenSize(8)}
+                      />
+                      <circle
+                        className="stage2-vertex-visible"
+                        cx={p.x}
+                        cy={360 - p.y}
+                        r={screenSize(4)}
+                        strokeWidth={screenSize(1)}
+                      />
+                    </g>
                   ))
                 )}
 
             {points.length > 0 && (
-              <polyline
-                points={points
-                  .map(p => `${p.x},${360 - p.y}`)
-                  .join(' ')}
-                fill="none"
-                stroke="#176b5e"
-                strokeWidth="2"
-                strokeDasharray="5 3"
-                pointerEvents="none"
-              />
+              <>
+                <polyline
+                  points={points
+                    .map(p => `${p.x},${360 - p.y}`)
+                    .join(' ')}
+                  fill="none"
+                  stroke="#176b5e"
+                  strokeWidth="2"
+                  strokeDasharray="5 3"
+                  pointerEvents="none"
+                />
+                <circle
+                  className="stage2-draw-start"
+                  cx={points[0].x}
+                  cy={360 - points[0].y}
+                  r={screenSize(4)}
+                  strokeWidth={screenSize(1)}
+                  aria-hidden="true"
+                />
+                <circle
+                  className="stage2-draw-start-center"
+                  cx={points[0].x}
+                  cy={360 - points[0].y}
+                  r={screenSize(1.5)}
+                  aria-hidden="true"
+                />
+              </>
             )}
 
             {selectionBox && (
@@ -846,11 +946,11 @@ export default function LayoutBuilder({
 
           {mode === 'draw' && (
             <div className="stage2-draw-actions">
-              <span>{points.length} corners · Click to add points</span>
-              <button disabled={points.length < 3} onClick={finishArea}>
-                Finish area
+              <span>{points.length} corners · Click near the start or close the area</span>
+              <button type="button" disabled={points.length < 3} onClick={finishArea}>
+                Close area
               </button>
-              <button onClick={() => setPoints([])}>Cancel</button>
+              <button type="button" onClick={() => setPoints([])}>Cancel shape</button>
             </div>
           )}
         </div>
@@ -862,7 +962,7 @@ export default function LayoutBuilder({
             <ul>
               <li><strong>Select / Move:</strong> Click an area or furniture. Drag furniture to move it; click blank map to clear selection and fit the floor.</li>
               <li><strong>Multi-select:</strong> Press and hold, then drag across furniture. Drag a selected group to move it together.</li>
-              <li><strong>Draw Area:</strong> Click to add at least 3 corners, then choose Finish area.</li>
+              <li><strong>Draw Area:</strong> Click to add at least 3 corners, then click near the starting marker or choose Close area. Name the area to create it; cancel or leave the name blank to continue drawing.</li>
               <li><strong>Place Furniture:</strong> Choose a type, then click the map to add it.</li>
               <li><strong>Edit Vertices:</strong> Select an area, then drag its corner points to reshape it.</li>
               <li><strong>Zoom:</strong> Use the mouse wheel or + / −; choose Fit to show the whole floor.</li>
@@ -965,6 +1065,46 @@ export default function LayoutBuilder({
         </span>
       </footer>
       </section>
+
+      <dialog
+        ref={areaNameDialogRef}
+        className="stage2-area-name-dialog"
+        aria-labelledby="stage2-area-name-title"
+        onCancel={e => {
+          e.preventDefault();
+          closeAreaNameDialog();
+          if (areaNameRequest?.kind === 'create') {
+            setNotice('Continue drawing or cancel the shape.');
+          }
+        }}
+      >
+        <form onSubmit={submitAreaName}>
+          <h2 id="stage2-area-name-title">
+            {areaNameRequest?.kind === 'rename' ? 'Rename area' : 'Name new area'}
+          </h2>
+          <label htmlFor="stage2-area-name">Area name</label>
+          <input
+            ref={areaNameInputRef}
+            id="stage2-area-name"
+            type="text"
+            value={areaName}
+            onChange={e => setAreaName(e.target.value)}
+            autoComplete="off"
+          />
+          <div className="stage2-area-name-actions">
+            <button type="button" onClick={() => {
+              const isCreating = areaNameRequest?.kind === 'create';
+              closeAreaNameDialog();
+              if (isCreating) setNotice('Continue drawing or cancel the shape.');
+            }}>
+              {areaNameRequest?.kind === 'rename' ? 'Cancel' : 'Continue drawing'}
+            </button>
+            <button type="submit">
+              {areaNameRequest?.kind === 'rename' ? 'Save name' : 'Create area'}
+            </button>
+          </div>
+        </form>
+      </dialog>
     </>
   );
 }
