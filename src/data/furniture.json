@@ -92,7 +92,7 @@
   {
     "ftype": 10,
     "name": "Couch Six",
-    "seats": 4,
+    "seats": 6,
     "image": "./furnitureIcons/couch_six.svg",
     "iconSize": [10, 10],
     "className": "furnitureLargeIcon",
@@ -132,7 +132,7 @@
   {
     "ftype": 14,
     "name": "Seat One",
-    "seats": 4,
+    "seats": 1,
     "image": "./furnitureIcons/seat_one.svg",
     "iconSize": [10, 10],
     "className": "furnitureIcon",
