@@ -468,3 +468,131 @@
   }
 
 }
+
+@media (max-width: 1200px) {
+  .page-heading.compact.stage2-page-heading {
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+
+  .stage2-page-heading .back-link,
+  .stage2-page-heading > div:first-child .eyebrow,
+  .stage2-page-heading > div:first-child p {
+    display: none;
+  }
+
+  .stage2-page-heading h1 {
+    margin: 0;
+    font-size: 20px;
+    white-space: nowrap;
+  }
+
+  .stage2-heading-controls {
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .stage2-heading-controls ion-button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .stage2-floorbar {
+    display: none;
+  }
+
+  .stage2-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 8px;
+  }
+
+  .stage2-toolbar button {
+    flex: 0 0 auto;
+    min-height: 40px;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1200px) and (orientation: landscape) {
+  .stage2-editor {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .stage2-editor .stage2-body {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr) minmax(230px, 25vw);
+  }
+
+  .stage2-map-column {
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .stage2-map-wrap {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .stage2-map-wrap svg {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .stage2-sidebar {
+    height: 100%;
+  }
+}
+
+@media (max-width: 1200px) and (orientation: portrait) {
+  .stage2-editor {
+    min-height: 0;
+  }
+
+  .stage2-editor .stage2-body {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stage2-map-column {
+    grid-template-rows: auto auto auto;
+  }
+
+  .stage2-map-wrap {
+    height: auto;
+  }
+
+  .stage2-map-wrap svg {
+    height: auto;
+    max-height: 56vh;
+    max-height: 56dvh;
+    aspect-ratio: 550 / 360;
+  }
+
+  .stage2-sidebar {
+    min-height: 300px;
+  }
+}
+
+@media (max-width: 760px) {
+  .page-heading.compact.stage2-page-heading {
+    gap: 6px;
+  }
+
+  .stage2-page-heading h1 {
+    font-size: 18px;
+  }
+
+  .stage2-heading-controls {
+    gap: 4px;
+  }
+
+}

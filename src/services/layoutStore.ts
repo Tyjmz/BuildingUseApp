@@ -3,6 +3,7 @@ import type {
   FurnitureItem,
   Region
 } from './spaceUseService';
+import { createId } from './createId.ts';
 
 export type LayoutDocument = {
   schemaVersion: 2;
@@ -64,7 +65,7 @@ export function loadEditableLayout(
 
   return {
     schemaVersion: 2,
-    id: crypto.randomUUID(),
+    id: createId(),
     floorName,
     version: 0,
     status: 'draft',
@@ -104,7 +105,7 @@ export function publishLayout(
 
   const published: LayoutDocument = {
     ...structuredClone(layout),
-    id: crypto.randomUUID(),
+    id: createId(),
     version: nextVersion,
     status: 'published',
     updatedAt: new Date().toISOString()

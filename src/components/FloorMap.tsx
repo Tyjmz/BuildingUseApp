@@ -80,20 +80,13 @@ export default function FloorMap(props: Props) {
     moved: boolean;
   }>(null);
   const holdSelectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastTap = useRef<{
-    time: number;
-    x: number;
-    y: number;
-    pointerType: string;
-    view: View;
-  } | null>(null);
 
   const touches = useRef(new Map<number, Point>());
 
   const pinch = useRef<null | {
     distance: number;
     view: View;
-    center: Point;
+    anchor: Point;
   }>(null);
 
   useEffect(() => {
@@ -102,7 +95,6 @@ export default function FloorMap(props: Props) {
     areaZoom.current = null;
     setView(FULL);
     gesture.current = null;
-    lastTap.current = null;
     if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
     holdSelectTimer.current = null;
     touches.current.clear();
@@ -131,16 +123,6 @@ export default function FloorMap(props: Props) {
     return { x: p.x, y: p.y };
   }
 
-  function pointInView(clientX: number, clientY: number, sourceView: View): Point {
-    const bounds = svgRef.current?.getBoundingClientRect();
-    if (!bounds) return { x: sourceView.x, y: sourceView.y };
-
-    return {
-      x: sourceView.x + (clientX - bounds.left) * sourceView.w / bounds.width,
-      y: sourceView.y + (clientY - bounds.top) * sourceView.h / bounds.height
-    };
-  }
-
   function zoom(factor: number, anchor: Point, sourceView?: View) {
     if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
     animationFrame.current = null;
@@ -156,27 +138,6 @@ export default function FloorMap(props: Props) {
         h: w * FULL.h / FULL.w
       });
     });
-  }
-
-  function isDoubleTap(e: PointerEvent<SVGSVGElement>): boolean {
-    const previous = lastTap.current;
-    const now = performance.now();
-    const isDouble =
-      previous !== null &&
-      e.pointerType === previous.pointerType &&
-      now - previous.time <= 500 &&
-      Math.hypot(e.clientX - previous.x, e.clientY - previous.y) <= 32;
-
-    lastTap.current = isDouble
-      ? null
-      : {
-          time: now,
-          x: e.clientX,
-          y: e.clientY,
-          pointerType: e.pointerType,
-          view: { ...viewRef.current }
-        };
-    return isDouble;
   }
 
   function animateView(target: View) {
@@ -262,7 +223,6 @@ export default function FloorMap(props: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (touches.current.size === 2) {
-      lastTap.current = null;
       if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
       holdSelectTimer.current = null;
       if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
@@ -271,13 +231,12 @@ export default function FloorMap(props: Props) {
       setSelectionBox(null);
       const [a, b] = [...touches.current.values()];
 
+      const centerX = (a.x + b.x) / 2;
+      const centerY = (a.y + b.y) / 2;
       pinch.current = {
         distance: Math.hypot(a.x - b.x, a.y - b.y),
         view: viewRef.current,
-        center: point(
-          (a.x + b.x) / 2,
-          (a.y + b.y) / 2
-        )
+        anchor: point(centerX, centerY)
       };
 
       gesture.current = null;
@@ -341,13 +300,16 @@ export default function FloorMap(props: Props) {
 
     if (pinch.current && touches.current.size === 2) {
       const [a, b] = [...touches.current.values()];
+      const centerX = (a.x + b.x) / 2;
+      const centerY = (a.y + b.y) / 2;
 
       const scale =
         Math.hypot(a.x - b.x, a.y - b.y) /
         pinch.current.distance;
 
       const initial = pinch.current.view;
-      const anchor = pinch.current.center;
+      const bounds = svgRef.current?.getBoundingClientRect();
+      if (!bounds) return;
 
       const w = clamp(
         initial.w / scale,
@@ -355,11 +317,11 @@ export default function FloorMap(props: Props) {
         FULL.w
       );
 
-      const ratio = w / initial.w;
+      const anchor = pinch.current.anchor;
 
       setView(constrain({
-        x: anchor.x - (anchor.x - initial.x) * ratio,
-        y: anchor.y - (anchor.y - initial.y) * ratio,
+        x: anchor.x - (centerX - bounds.left) * w / bounds.width,
+        y: anchor.y - (centerY - bounds.top) * w * FULL.h / FULL.w / bounds.height,
         w,
         h: w * 360 / 550
       }));
@@ -442,9 +404,6 @@ export default function FloorMap(props: Props) {
     gesture.current = null;
 
     const p = point(e.clientX, e.clientY);
-    const previousTap = lastTap.current;
-    const doubleTap = !g.moved && g.kind !== 'select' && isDoubleTap(e);
-    if (g.moved || g.kind === 'select') lastTap.current = null;
 
     if (g.moved) {
       if (g.kind === 'move') {
@@ -471,14 +430,6 @@ export default function FloorMap(props: Props) {
         if (g.itemId) selectedIds.push(g.itemId);
         props.onSelectionChange([...new Set(selectedIds)]);
       }
-    } else if (doubleTap) {
-      if (g.itemId) props.onSelectionChange([g.itemId]);
-      const sourceView = previousTap?.view;
-      zoom(
-        1.3,
-        sourceView ? pointInView(e.clientX, e.clientY, sourceView) : p,
-        sourceView
-      );
     } else if (g.itemId) {
       const isOnlySelected = props.selectedFurnitureIds.length === 1
         && props.selectedFurnitureIds[0] === g.itemId;
@@ -531,7 +482,6 @@ export default function FloorMap(props: Props) {
     touches.current.delete(e.pointerId);
     gesture.current = null;
     pinch.current = null;
-    lastTap.current = null;
 
     setDragDelta({ x: 0, y: 0 });
     setSelectionBox(null);
