@@ -23,6 +23,26 @@ export type Analytics = {
   surveyCount: number;
 };
 
+export type FurnitureHeatSpot = {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  capacity: number;
+  seatCount: number;
+  occupied: number;
+  extraSeats: number;
+  occupiedExcess: number;
+  previousAverage: number | null;
+  previousSamples: number;
+};
+
+export type FurnitureHeatmap = {
+  referenceSurvey: Survey | null;
+  comparisonSurveys: Survey[];
+  furniture: FurnitureHeatSpot[];
+};
+
 type UsageCounts = Pick<Usage, 'occupied' | 'observed' | 'unobserved'>;
 
 type SurveyFilters = {
@@ -41,6 +61,17 @@ function getMinutesAfterMidnight(time: string): number | undefined {
   return match ? Number(match[1]) * 60 + Number(match[2]) : undefined;
 }
 
+function timeOfDayMinutes(date: Date): number {
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+function timeOfDayDistance(first: Date, second: Date): number {
+  const difference = Math.abs(
+    timeOfDayMinutes(first) - timeOfDayMinutes(second)
+  );
+  return Math.min(difference, 24 * 60 - difference);
+}
+
 export function filterSurveys(
   surveys: Survey[],
   filters: SurveyFilters
@@ -57,7 +88,7 @@ export function filterSurveys(
 
     const createdAt = new Date(survey.createdAt);
     if (Number.isNaN(createdAt.getTime())) return false;
-    const surveyMinutes = createdAt.getHours() * 60 + createdAt.getMinutes();
+    const surveyMinutes = timeOfDayMinutes(createdAt);
 
     if (
       fromMinutes !== undefined &&
@@ -317,6 +348,68 @@ export function buildAreaReadings(
   }
 
   return sortUsage(readings.values());
+}
+
+export function buildFurnitureHeatmap(
+  surveys: Survey[],
+  furnitureTypes: FurnitureType[]
+): FurnitureHeatmap {
+  const datedSurveys = surveys
+    .map(survey => ({ survey, timestamp: Date.parse(survey.createdAt) }))
+    .filter((entry): entry is { survey: Survey; timestamp: number } =>
+      Number.isFinite(entry.timestamp)
+    )
+    .sort((left, right) => left.timestamp - right.timestamp);
+
+  if (!datedSurveys.length) {
+    return { referenceSurvey: null, comparisonSurveys: [], furniture: [] };
+  }
+
+  const referenceEntry = datedSurveys[datedSurveys.length - 1];
+  const referenceDate = new Date(referenceEntry.timestamp);
+  const comparisonSurveys = datedSurveys
+    .filter(({ survey, timestamp }) =>
+      survey.floorName === referenceEntry.survey.floorName &&
+      timestamp < referenceEntry.timestamp &&
+      timeOfDayDistance(referenceDate, new Date(timestamp)) <= 60
+    )
+    .map(({ survey }) => survey)
+    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+  const capacitiesByTypeId = new Map(
+    furnitureTypes.map(type => [type.ftype, type.seats])
+  );
+  const namesByTypeId = new Map(
+    furnitureTypes.map(type => [type.ftype, type.name])
+  );
+
+  const furniture = referenceEntry.survey.furniture.map(item => {
+    const capacity = capacitiesByTypeId.get(item.typeId) ?? item.seats.length;
+    const occupied = getFurnitureUsageCounts(referenceEntry.survey, item).occupied;
+    const previousCounts = comparisonSurveys.flatMap(survey => {
+      const previousItem = survey.furniture.find(candidate => candidate.id === item.id);
+      return previousItem
+        ? [getFurnitureUsageCounts(survey, previousItem).occupied]
+        : [];
+    });
+
+    return {
+      id: item.id,
+      name: namesByTypeId.get(item.typeId) ?? 'Furniture',
+      x: item.x,
+      y: item.y,
+      capacity,
+      seatCount: item.seats.length,
+      occupied,
+      extraSeats: Math.max(0, item.seats.length - capacity),
+      occupiedExcess: Math.max(0, occupied - capacity),
+      previousAverage: previousCounts.length
+        ? previousCounts.reduce((sum, count) => sum + count, 0) / previousCounts.length
+        : null,
+      previousSamples: previousCounts.length
+    };
+  });
+
+  return { referenceSurvey: referenceEntry.survey, comparisonSurveys, furniture };
 }
 
 export function exportAnalyticsCSV(data: Analytics): void {

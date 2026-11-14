@@ -1,11 +1,43 @@
 import { useMemo, useState } from 'react';
 import type { Survey, Region } from '../services/spaceUseService';
 import { getFurnitureTypes, getRegions } from '../services/spaceUseService';
-import { buildAnalytics, buildAreaReadings, exportAnalyticsCSV, filterSurveys, type Usage } from '../services/analyticsService';
+import {
+  buildAnalytics,
+  buildAreaReadings,
+  buildFurnitureHeatmap,
+  exportAnalyticsCSV,
+  filterSurveys,
+  type FurnitureHeatSpot,
+  type Usage
+} from '../services/analyticsService';
 import './surveyAnalytics.css';
 
 type Props = { surveys: Survey[]; onStartSurvey?: () => void };
-const percent = (u: Usage) => u.rate === null ? 'No data yet' : `${u.rate}%`;
+type FurnitureFlag = 'occupied-excess' | 'extra-seats';
+
+const percent = (usage: Usage) =>
+  usage.rate === null ? 'No data yet' : `${usage.rate}%`;
+
+function recordedAt(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? 'Unknown time'
+    : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function getAreaColor(rate: number): string {
+  if (rate >= 75) return '#c65e46';
+  if (rate >= 50) return '#e4a24b';
+  if (rate >= 25) return '#b6b95b';
+  return '#4b9a7e';
+}
+
+function getFurnitureColor(item: FurnitureHeatSpot): string {
+  if (item.occupiedExcess > 0) return '#c65e46';
+  if (item.extraSeats > 0) return '#e4a24b';
+  return '#4b9a7e';
+}
+
 export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
   const [floor, setFloor] = useState('all');
   const [fromDate, setFromDate] = useState('');
@@ -13,9 +45,15 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
   const [fromTime, setFromTime] = useState('');
   const [toTime, setToTime] = useState('');
   const [selectedArea, setSelectedArea] = useState<string | null>(null);
-  const [heatmap, setHeatmap] = useState(true);
+  const [selectedFurnitureId, setSelectedFurnitureId] = useState<string | null>(null);
+  const [heatmapView, setHeatmapView] = useState<'area' | 'furniture'>('area');
+  const [areaHeatmap, setAreaHeatmap] = useState(true);
+
   const furnitureTypes = useMemo(() => getFurnitureTypes(), []);
-  const floorNames = useMemo(() => [...new Set(surveys.map(s => s.floorName))].sort(), [surveys]);
+  const floorNames = useMemo(
+    () => [...new Set(surveys.map(survey => survey.floorName))].sort(),
+    [surveys]
+  );
   const filtered = useMemo(
     () => filterSurveys(surveys, {
       floor: floor === 'all' ? null : floor,
@@ -30,89 +68,487 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
     () => buildAnalytics(filtered, getRegions, furnitureTypes),
     [filtered, furnitureTypes]
   );
-  const mapFloor = floor === 'all' ? (stats.floors[0]?.floor ?? floorNames[0]) : floor;
-  const mapSurveys = filtered.filter(s => s.floorName === mapFloor);
-  const mapRegions: Region[] = mapSurveys.find(s => s.regions?.length)?.regions ?? (mapFloor ? getRegions(mapFloor) : []);
+  const mapFloor = floor === 'all'
+    ? stats.floors[0]?.floor ?? floorNames[0]
+    : floor;
+  const mapSurveys = filtered.filter(survey => survey.floorName === mapFloor);
+  const mapRegions: Region[] = mapSurveys.find(survey => survey.regions?.length)?.regions ??
+    (mapFloor ? getRegions(mapFloor) : []);
   const mapStats = useMemo(
     () => buildAnalytics(mapSurveys, getRegions, furnitureTypes),
     [mapSurveys, furnitureTypes]
   );
-  const regionRate = new Map(mapStats.areas.map(u => [u.id.split('|').slice(1).join('|'),u]));
+  const furnitureHeatmap = useMemo(
+    () => buildFurnitureHeatmap(mapSurveys, furnitureTypes),
+    [mapSurveys, furnitureTypes]
+  );
+  const flaggedFurniture = useMemo(() => {
+    const flags = new Map<string, FurnitureFlag>();
+    for (const surveyFloor of new Set(filtered.map(survey => survey.floorName))) {
+      const heatmap = buildFurnitureHeatmap(
+        filtered.filter(survey => survey.floorName === surveyFloor),
+        furnitureTypes
+      );
+      if (!heatmap.referenceSurvey) continue;
+
+      for (const item of heatmap.furniture) {
+        if (item.occupiedExcess === 0 && item.extraSeats === 0) continue;
+        const status = item.occupiedExcess > 0 ? 'occupied-excess' : 'extra-seats';
+        flags.set(`${surveyFloor}|${item.id}`, status);
+      }
+    }
+    return flags;
+  }, [filtered, furnitureTypes]);
+
+  const regionRate = new Map(
+    mapStats.areas.map(usage => [usage.id.split('|').slice(1).join('|'), usage])
+  );
   const selectedAreaRegion = mapRegions.find(region => region.id === selectedArea);
   const selectedAreaUsage = selectedArea ? regionRate.get(selectedArea) : undefined;
   const selectedAreaReadings = useMemo(
-    () => selectedArea ? buildAreaReadings(mapSurveys, selectedArea, getRegions, furnitureTypes) : [],
+    () => selectedArea
+      ? buildAreaReadings(mapSurveys, selectedArea, getRegions, furnitureTypes)
+      : [],
     [mapSurveys, selectedArea, furnitureTypes]
   );
-  const color = (rate: number) => rate >= 75 ? '#c65e46' : rate >= 50 ? '#e4a24b' : rate >= 25 ? '#b6b95b' : '#4b9a7e';
-  function rankings(title: string, values: Usage[], limit = 8) {
-    return <section className="analytics-panel"><h3>{title}</h3>{!values.length ? <p className="analytics-muted">No matching observations.</p> : values.slice(0,limit).map(u => <div className="analytics-rank" key={u.id}><div className="analytics-rank-head"><span title={u.id}>{u.floor !== mapFloor ? `${u.floor} · ` : ''}{u.name}</span><strong>{percent(u)}</strong></div><div className="analytics-track"><span style={{width:`${Math.min(u.rate ?? 0, 100)}%`}}/></div><small>{u.occupied} occupants · {u.seats} available seats · {u.observed} observed · {u.unobserved} not observed · {u.samples} records</small></div>)}</section>;
+  const selectedFurniture = furnitureHeatmap.furniture.find(
+    item => item.id === selectedFurnitureId
+  ) ?? furnitureHeatmap.furniture.find(
+    item => item.extraSeats > 0 || item.occupiedExcess > 0
+  ) ?? furnitureHeatmap.furniture[0];
+
+  function rankings(
+    title: string,
+    values: Usage[],
+    limit = 8,
+    flagMap?: Map<string, FurnitureFlag>
+  ) {
+    return (
+      <section className="analytics-panel">
+        <h3>{title}</h3>
+        {!values.length ? (
+          <p className="analytics-muted">No matching observations.</p>
+        ) : values.slice(0, limit).map(usage => {
+          const flag = flagMap?.get(usage.id);
+          const flagLabel = flag === 'occupied-excess'
+            ? 'Occupied beyond capacity'
+            : flag === 'extra-seats'
+              ? 'Extra seats recorded'
+              : null;
+
+          return (
+            <div
+              className={`analytics-rank${flag ? ` analytics-rank-flagged analytics-rank-${flag}` : ''}`}
+              key={usage.id}
+            >
+              <div className="analytics-rank-head">
+                <span title={usage.name}>
+                  {usage.floor !== mapFloor ? `${usage.floor} · ` : ''}{usage.name}
+                </span>
+                <strong>
+                  {flagLabel && <span className="analytics-flag-label">{flagLabel}</span>}
+                  {' '}{percent(usage)}
+                </strong>
+              </div>
+              <div className="analytics-track">
+                <span style={{ width: `${Math.min(usage.rate ?? 0, 100)}%` }} />
+              </div>
+              <small>
+                {usage.occupied} occupants · {usage.seats} available seats ·{' '}
+                {usage.observed} observed · {usage.unobserved} not observed ·{' '}
+                {usage.samples} records
+              </small>
+            </div>
+          );
+        })}
+      </section>
+    );
   }
+
   function noDataPanel(title: string, values: Usage[]) {
-    return <section className="analytics-panel">
-      <h3>{title}</h3>
-      {values.length ? <div className="analytics-no-data-list">
-        {values.map(usage => <div className="analytics-no-data-row" key={usage.id}>
-          <div><strong>{usage.name}</strong><small>{usage.floor}</small></div>
-          <span>{usage.seats ? `${usage.observed} / ${usage.seats} seats observed` : 'No seats recorded'}</span>
-        </div>)}
-      </div> : <p className="analytics-muted">No items found.</p>}
-    </section>;
+    return (
+      <section className="analytics-panel">
+        <h3>{title}</h3>
+        {values.length ? (
+          <div className="analytics-no-data-list">
+            {values.map(usage => (
+              <div className="analytics-no-data-row" key={usage.id}>
+                <div>
+                  <strong>{usage.name}</strong>
+                  <small>{usage.floor}</small>
+                </div>
+                <span>
+                  {usage.seats
+                    ? `${usage.observed} / ${usage.seats} seats observed`
+                    : 'No seats recorded'}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : <p className="analytics-muted">No items found.</p>}
+      </section>
+    );
   }
-  if (!surveys.length) return <section className="analytics-empty"><h2>No surveys to analyze</h2><p>Complete and save a survey to see floor comparisons, seat usage, and heatmaps.</p>{onStartSurvey && <button onClick={onStartSurvey}>Start survey</button>}</section>;
-  return <div className="analytics-dashboard">
-    <header className="analytics-heading"><div><h1>Survey analytics</h1><p>Recorded occupants as a share of available seats across saved survey snapshots.</p></div><button onClick={() => exportAnalyticsCSV(stats)} disabled={!filtered.length}>Export CSV</button></header>
-    <div className="analytics-filters">
-      <label>Floor<select value={floor} onChange={e => {setFloor(e.target.value);setSelectedArea(null);}}><option value="all">All floors</option>{floorNames.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
-      <label>From date<input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}/></label>
-      <label>To date<input type="date" value={toDate} onChange={e => setToDate(e.target.value)}/></label>
-      <label>Time from<input type="time" value={fromTime} onChange={e => setFromTime(e.target.value)}/></label>
-      <label>Time to<input type="time" value={toTime} onChange={e => setToTime(e.target.value)}/></label>
-      <button onClick={() => {
-        setFloor('all');
-        setFromDate('');
-        setToDate('');
-        setFromTime('');
-        setToTime('');
-        setSelectedArea(null);
-      }}>Reset filters</button>
-      <small className="analytics-filter-hint">Times use your local time and apply each day.</small>
-    </div>
-    <div className="analytics-kpis"><div><span>Surveys</span><strong>{stats.surveyCount}</strong></div><div><span>Occupancy / available seats</span><strong>{percent(stats.total)}</strong></div><div><span>Recorded occupants</span><strong>{stats.total.occupied}</strong></div><div><span>Seats observed / total</span><strong>{stats.total.observed} / {stats.total.seats}</strong></div></div>
-    <p className="analytics-muted">Rates divide recorded occupants by total available seats, including seats not observed. They may exceed 100% when an item is overcrowded. Surveys with no observed seats show no rate.</p>
-    <div className="analytics-columns">{rankings('Floor comparison',stats.floors,20)}{rankings('Most-used sections',stats.areas.filter(area => area.observed > 0),12)}</div>
-    <section className="analytics-panel"><div className="analytics-panel-head"><h3>Interactive occupancy heatmap · {mapFloor ?? 'No floor'}</h3><label><input type="checkbox" checked={heatmap} onChange={e=>setHeatmap(e.target.checked)}/> Heatmap colors</label></div>
-      {mapFloor && <svg className="analytics-map" viewBox="0 0 550 360" role="img" aria-label={`Occupancy heatmap for ${mapFloor}`}>
-        <image href={`/assets/floorplans/libraryfloor${mapFloor.replace('Floor ','')}.svg`} x="0" y="0" width="550" height="360" preserveAspectRatio="none"/>
-        {mapRegions.map(r => {const u=regionRate.get(r.id);const active=selectedArea===r.id;const hasData=u?.rate!==null&&u!==undefined;return <polygon key={r.id} points={r.points.map(p=>`${p.x},${360-p.y}`).join(' ')} fill={heatmap && hasData ? color(u.rate ?? 0) : '#4b9a7e'} fillOpacity={hasData ? (active ? .72 : .40) : .08} stroke={active?'#173d37':'#176b5e'} strokeWidth={active?3:1.2} vectorEffect="non-scaling-stroke" tabIndex={0} role="button" aria-label={`${r.name}: ${hasData ? `${u.rate}% occupancy` : 'no observations'}`} onClick={()=>setSelectedArea(active?null:r.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelectedArea(active?null:r.id);}}}><title>{r.name}: {hasData ? `${u.rate}% (${u.occupied}/${u.seats} available seats)` : 'No observations'}</title></polygon>;})}
-      </svg>}
-      <div className="analytics-legend"><span>Low</span>{['#4b9a7e','#b6b95b','#e4a24b','#c65e46'].map(c=><i key={c} style={{background:c}}/>)}<span>High</span><small>Unobserved areas appear faint.</small></div>
-      {selectedAreaRegion && <section className="analytics-selection" aria-live="polite">
-        <div className="analytics-selection-heading">
-          <div><h4>{selectedAreaRegion.name}</h4><p>{selectedAreaRegion.room}</p></div>
-          <button type="button" onClick={() => setSelectedArea(null)}>Clear focus</button>
+
+  if (!surveys.length) {
+    return (
+      <section className="analytics-empty">
+        <h2>No surveys to analyze</h2>
+        <p>Complete and save a survey to see floor comparisons, seat usage, and heatmaps.</p>
+        {onStartSurvey && <button onClick={onStartSurvey}>Start survey</button>}
+      </section>
+    );
+  }
+
+  return (
+    <div className="analytics-dashboard">
+      <header className="analytics-heading">
+        <div>
+          <h1>Survey analytics</h1>
+          <p>Recorded occupants as a share of available seats across saved survey snapshots.</p>
         </div>
-        <div className="analytics-area-summary">
-          <div><span>Occupants / seats</span><strong>{selectedAreaUsage ? `${selectedAreaUsage.occupied} / ${selectedAreaUsage.seats}` : 'No data yet'}</strong></div>
-          <div><span>Seats observed</span><strong>{selectedAreaUsage ? `${selectedAreaUsage.observed} / ${selectedAreaUsage.seats}` : 'No data yet'}</strong></div>
-          <div><span>Occupancy rate</span><strong>{selectedAreaUsage ? percent(selectedAreaUsage) : 'No data yet'}</strong></div>
-          <div><span>Survey readings</span><strong>{selectedAreaUsage?.samples ?? 0}</strong></div>
-        </div>
-        <h5>Furniture readings</h5>
-        {selectedAreaReadings.length ? <div className="analytics-area-readings">
-          {selectedAreaReadings.map(reading => <div className="analytics-area-reading" key={reading.id}>
-            <div><strong>{reading.name}</strong><span>{reading.floor}</span></div>
-            <strong>{reading.occupied} / {reading.seats} occupants / seats</strong>
-            <small>{reading.observed} seats observed · {reading.samples} item readings{reading.occupied > reading.seats ? ' · Overcrowded' : ''}</small>
-          </div>)}
-        </div> : <p className="analytics-muted">No furniture readings recorded in this area.</p>}
-      </section>}
-    </section>
-    <div className="analytics-columns analytics-usage-columns">
-      {rankings('Most-used furniture',stats.furniture.filter(item => item.observed > 0),10)}
-      {noDataPanel('Furniture with no data',stats.furniture.filter(item => item.observed === 0))}
-      {noDataPanel('Survey areas with no data',stats.areas.filter(area => area.observed === 0))}
+        <button onClick={() => exportAnalyticsCSV(stats)} disabled={!filtered.length}>
+          Export CSV
+        </button>
+      </header>
+
+      <div className="analytics-filters">
+        <label>
+          Floor
+          <select
+            value={floor}
+            onChange={event => {
+              setFloor(event.target.value);
+              setSelectedArea(null);
+              setSelectedFurnitureId(null);
+            }}
+          >
+            <option value="all">All floors</option>
+            {floorNames.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label>
+          From date
+          <input type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} />
+        </label>
+        <label>
+          To date
+          <input type="date" value={toDate} onChange={event => setToDate(event.target.value)} />
+        </label>
+        <label>
+          Time from
+          <input type="time" value={fromTime} onChange={event => setFromTime(event.target.value)} />
+        </label>
+        <label>
+          Time to
+          <input type="time" value={toTime} onChange={event => setToTime(event.target.value)} />
+        </label>
+        <button
+          onClick={() => {
+            setFloor('all');
+            setFromDate('');
+            setToDate('');
+            setFromTime('');
+            setToTime('');
+            setSelectedArea(null);
+            setSelectedFurnitureId(null);
+          }}
+        >
+          Reset filters
+        </button>
+        <small className="analytics-filter-hint">
+          Times use your local time and apply each day.
+        </small>
+      </div>
+
+      <div className="analytics-kpis">
+        <div><span>Surveys</span><strong>{stats.surveyCount}</strong></div>
+        <div><span>Occupancy / available seats</span><strong>{percent(stats.total)}</strong></div>
+        <div><span>Recorded occupants</span><strong>{stats.total.occupied}</strong></div>
+        <div><span>Seats observed / total</span><strong>{stats.total.observed} / {stats.total.seats}</strong></div>
+      </div>
+      <p className="analytics-muted">
+        Rates divide recorded occupants by total available seats, including seats not observed.
+        They may exceed 100% when an item is overcrowded. Surveys with no observed seats show no rate.
+      </p>
+
+      <div className="analytics-columns">
+        {rankings('Floor comparison', stats.floors, 20)}
+        {rankings('Most-used sections', stats.areas.filter(area => area.observed > 0), 12)}
+      </div>
+
+      <div className="analytics-view-tabs" role="tablist" aria-label="Heatmap view">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={heatmapView === 'area'}
+          className={heatmapView === 'area' ? 'is-active' : ''}
+          onClick={() => setHeatmapView('area')}
+        >
+          Area Heatmap
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={heatmapView === 'furniture'}
+          className={heatmapView === 'furniture' ? 'is-active' : ''}
+          onClick={() => setHeatmapView('furniture')}
+        >
+          Furniture Heatmap
+        </button>
+      </div>
+
+      {heatmapView === 'area' ? (
+        <section className="analytics-panel">
+          <div className="analytics-panel-head">
+            <h3>Area Heatmap · {mapFloor ?? 'No floor'}</h3>
+            <label>
+              <input
+                type="checkbox"
+                checked={areaHeatmap}
+                onChange={event => setAreaHeatmap(event.target.checked)}
+              />
+              Heatmap colors
+            </label>
+          </div>
+          {mapFloor && (
+            <svg
+              className="analytics-map"
+              viewBox="0 0 550 360"
+              role="img"
+              aria-label={`Occupancy heatmap for ${mapFloor}`}
+            >
+              <image
+                href={`/assets/floorplans/libraryfloor${mapFloor.replace('Floor ', '')}.svg`}
+                x="0"
+                y="0"
+                width="550"
+                height="360"
+                preserveAspectRatio="none"
+              />
+              {mapRegions.map(region => {
+                const usage = regionRate.get(region.id);
+                const active = selectedArea === region.id;
+                const hasData = usage?.rate !== null && usage !== undefined;
+                return (
+                  <polygon
+                    key={region.id}
+                    points={region.points.map(point => `${point.x},${360 - point.y}`).join(' ')}
+                    fill={areaHeatmap && hasData ? getAreaColor(usage.rate ?? 0) : '#4b9a7e'}
+                    fillOpacity={hasData ? (active ? 0.72 : 0.4) : 0.08}
+                    stroke={active ? '#173d37' : '#176b5e'}
+                    strokeWidth={active ? 3 : 1.2}
+                    vectorEffect="non-scaling-stroke"
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`${region.name}: ${hasData ? `${usage.rate}% occupancy` : 'no observations'}`}
+                    onClick={() => setSelectedArea(active ? null : region.id)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedArea(active ? null : region.id);
+                      }
+                    }}
+                  >
+                    <title>
+                      {region.name}: {hasData
+                        ? `${usage.occupied}/${usage.seats} available seats`
+                        : 'No observations'}
+                    </title>
+                  </polygon>
+                );
+              })}
+            </svg>
+          )}
+          <div className="analytics-legend">
+            <span>Low</span>
+            {['#4b9a7e', '#b6b95b', '#e4a24b', '#c65e46'].map(color => (
+              <i key={color} style={{ background: color }} />
+            ))}
+            <span>High</span>
+            <small>Unobserved areas appear faint.</small>
+          </div>
+
+          {selectedAreaRegion && (
+            <section className="analytics-selection" aria-live="polite">
+              <div className="analytics-selection-heading">
+                <div>
+                  <h4>{selectedAreaRegion.name}</h4>
+                  <p>{selectedAreaRegion.room}</p>
+                </div>
+                <button type="button" onClick={() => setSelectedArea(null)}>Clear focus</button>
+              </div>
+              <div className="analytics-area-summary">
+                <div>
+                  <span>Occupants / seats</span>
+                  <strong>
+                    {selectedAreaUsage
+                      ? `${selectedAreaUsage.occupied} / ${selectedAreaUsage.seats}`
+                      : 'No data yet'}
+                  </strong>
+                </div>
+                <div>
+                  <span>Seats observed</span>
+                  <strong>
+                    {selectedAreaUsage
+                      ? `${selectedAreaUsage.observed} / ${selectedAreaUsage.seats}`
+                      : 'No data yet'}
+                  </strong>
+                </div>
+                <div>
+                  <span>Occupancy rate</span>
+                  <strong>{selectedAreaUsage ? percent(selectedAreaUsage) : 'No data yet'}</strong>
+                </div>
+                <div>
+                  <span>Survey readings</span>
+                  <strong>{selectedAreaUsage?.samples ?? 0}</strong>
+                </div>
+              </div>
+              <h5>Furniture readings</h5>
+              {selectedAreaReadings.length ? (
+                <div className="analytics-area-readings">
+                  {selectedAreaReadings.map(reading => (
+                    <div className="analytics-area-reading" key={reading.id}>
+                      <div><strong>{reading.name}</strong><span>{reading.floor}</span></div>
+                      <strong>{reading.occupied} / {reading.seats} occupants / seats</strong>
+                      <small>
+                        {reading.observed} seats observed · {reading.samples} item readings
+                        {reading.occupied > reading.seats ? ' · Overcrowded' : ''}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              ) : <p className="analytics-muted">No furniture readings recorded in this area.</p>}
+            </section>
+          )}
+        </section>
+      ) : (
+        <section className="analytics-panel">
+          <div className="analytics-panel-head">
+            <h3>Furniture Heatmap · {mapFloor ?? 'No floor'}</h3>
+          </div>
+          {!furnitureHeatmap.referenceSurvey ? (
+            <p className="analytics-muted">
+              No dated surveys are available for this floor and date range.
+            </p>
+          ) : (
+            <>
+              <p className="analytics-muted">
+                <strong>Reference survey:</strong> {furnitureHeatmap.referenceSurvey.title}
+                {' · Recorded '}{recordedAt(furnitureHeatmap.referenceSurvey.createdAt)}
+              </p>
+              <p className="analytics-muted">
+                Red markers exceed the type’s capacity in recorded occupants. Amber markers have
+                extra seats recorded. Historical comparison uses earlier same-floor surveys
+                within 1 hour of this survey’s time of day.
+              </p>
+              <svg
+                className="analytics-map furniture-heatmap-map"
+                viewBox="0 0 550 360"
+                role="img"
+                aria-label={`Furniture heatmap for ${mapFloor}`}
+              >
+                <image
+                  href={`/assets/floorplans/libraryfloor${mapFloor?.replace('Floor ', '')}.svg`}
+                  x="0"
+                  y="0"
+                  width="550"
+                  height="360"
+                  preserveAspectRatio="none"
+                />
+                {furnitureHeatmap.furniture.map(item => {
+                  const active = selectedFurniture?.id === item.id;
+                  return (
+                    <g
+                      key={item.id}
+                      className="furniture-heatmap-marker"
+                      transform={`translate(${item.x},${360 - item.y})`}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`${item.name}: ${item.occupied} occupied, intended capacity ${item.capacity}`}
+                      onClick={() => setSelectedFurnitureId(item.id)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setSelectedFurnitureId(item.id);
+                        }
+                      }}
+                    >
+                      {active && <circle r="13" fill="none" stroke="#173d37" strokeWidth="2" />}
+                      <circle r="8" fill={getFurnitureColor(item)} stroke="#fff" strokeWidth="2" />
+                      <title>
+                        {item.name}: {item.occupied} occupied / {item.capacity} intended capacity;
+                        {' '}{item.extraSeats} extra seats recorded
+                      </title>
+                    </g>
+                  );
+                })}
+              </svg>
+              <div className="analytics-legend furniture-heatmap-legend">
+                <i style={{ background: '#4b9a7e' }} /><span>Within capacity</span>
+                <i style={{ background: '#e4a24b' }} /><span>Extra seats recorded</span>
+                <i style={{ background: '#c65e46' }} /><span>Occupied beyond capacity</span>
+              </div>
+              {selectedFurniture && (
+                <div className="furniture-heatmap-details">
+                  <h4>{selectedFurniture.name}</h4>
+                  <p>
+                    {selectedFurniture.occupied} occupied of {selectedFurniture.capacity} intended
+                    seats · {selectedFurniture.seatCount} seats recorded
+                    {selectedFurniture.extraSeats > 0 &&
+                      ` · ${selectedFurniture.extraSeats} extra seat${selectedFurniture.extraSeats === 1 ? '' : 's'}`}
+                    {selectedFurniture.occupiedExcess > 0 &&
+                      ` · ${selectedFurniture.occupiedExcess} occupied beyond capacity`}
+                  </p>
+                  <p>
+                    {selectedFurniture.previousAverage === null
+                      ? 'No matching prior observations for this furniture item.'
+                      : `Similar-time average: ${selectedFurniture.previousAverage.toFixed(1)} occupied across ${selectedFurniture.previousSamples} prior survey${selectedFurniture.previousSamples === 1 ? '' : 's'}${selectedFurniture.occupied - selectedFurniture.previousAverage >= 0 ? ' · +' : ' · '}${(selectedFurniture.occupied - selectedFurniture.previousAverage).toFixed(1)} vs. average`}
+                  </p>
+                </div>
+              )}
+              <div className="furniture-heatmap-history">
+                <strong>Earlier similar-time surveys ({furnitureHeatmap.comparisonSurveys.length})</strong>
+                {furnitureHeatmap.comparisonSurveys.length ? (
+                  <ul>
+                    {furnitureHeatmap.comparisonSurveys.map(survey => (
+                      <li key={survey.id}>
+                        {survey.title} · Recorded {recordedAt(survey.createdAt)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="analytics-muted">No earlier surveys within 1 hour of this survey’s time of day.</p>}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      <p className="analytics-muted">
+        Flagged items use the latest survey per floor within the selected filters. Red indicates
+        occupancy beyond capacity; amber indicates extra seats recorded.
+      </p>
+      <div className="analytics-columns analytics-usage-columns">
+        {rankings(
+          'Most-used furniture',
+          stats.furniture.filter(item => item.observed > 0),
+          10,
+          flaggedFurniture
+        )}
+        {noDataPanel('Furniture with no data', stats.furniture.filter(item => item.observed === 0))}
+        {noDataPanel('Survey areas with no data', stats.areas.filter(area => area.observed === 0))}
+      </div>
+      <section className="analytics-panel">
+        <h3>Recorded activities (occupied seats)</h3>
+        {stats.activities.length ? (
+          stats.activities.map(activity => (
+            <div className="analytics-activity" key={activity.name}>
+              <span>{activity.name}</span>
+              <strong>{activity.count}</strong>
+            </div>
+          ))
+        ) : <p className="analytics-muted">No activities recorded.</p>}
+      </section>
     </div>
-    <section className="analytics-panel"><h3>Recorded activities (occupied seats)</h3>{stats.activities.length ? stats.activities.map(a=><div className="analytics-activity" key={a.name}><span>{a.name}</span><strong>{a.count}</strong></div>):<p className="analytics-muted">No activities recorded.</p>}</section>
-  </div>;
+  );
 }
