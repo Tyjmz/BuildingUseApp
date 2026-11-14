@@ -7,6 +7,10 @@ import type {
   Region
 } from '../services/spaceUseService';
 import { getSeatObservation } from '../services/seatObservation';
+import FurnitureGlyph, {
+  getFurnitureGlyphBounds,
+  getFurnitureLabelColor
+} from './FurnitureGlyph';
 
 type Point = { x: number; y: number };
 type View = { x: number; y: number; w: number; h: number };
@@ -16,6 +20,7 @@ type Props = {
   regions: Region[];
   furniture: FurnitureItem[];
   types: FurnitureType[];
+  extraOccupantsByFurniture?: Record<string, number>;
   selectedRegion?: string;
   selectedFurnitureIds: string[];
   activeFurnitureId?: string | null;
@@ -75,6 +80,13 @@ export default function FloorMap(props: Props) {
     moved: boolean;
   }>(null);
   const holdSelectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTap = useRef<{
+    time: number;
+    x: number;
+    y: number;
+    pointerType: string;
+    view: View;
+  } | null>(null);
 
   const touches = useRef(new Map<number, Point>());
 
@@ -90,6 +102,7 @@ export default function FloorMap(props: Props) {
     areaZoom.current = null;
     setView(FULL);
     gesture.current = null;
+    lastTap.current = null;
     if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
     holdSelectTimer.current = null;
     touches.current.clear();
@@ -118,20 +131,52 @@ export default function FloorMap(props: Props) {
     return { x: p.x, y: p.y };
   }
 
-  function zoom(factor: number, anchor: Point) {
+  function pointInView(clientX: number, clientY: number, sourceView: View): Point {
+    const bounds = svgRef.current?.getBoundingClientRect();
+    if (!bounds) return { x: sourceView.x, y: sourceView.y };
+
+    return {
+      x: sourceView.x + (clientX - bounds.left) * sourceView.w / bounds.width,
+      y: sourceView.y + (clientY - bounds.top) * sourceView.h / bounds.height
+    };
+  }
+
+  function zoom(factor: number, anchor: Point, sourceView?: View) {
     if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
     animationFrame.current = null;
     setView(old => {
-      const w = clamp(old.w / factor, MIN_W, FULL.w);
-      const ratio = w / old.w;
+      const base = sourceView ?? old;
+      const w = clamp(base.w / factor, MIN_W, FULL.w);
+      const ratio = w / base.w;
 
       return constrain({
-        x: anchor.x - (anchor.x - old.x) * ratio,
-        y: anchor.y - (anchor.y - old.y) * ratio,
+        x: anchor.x - (anchor.x - base.x) * ratio,
+        y: anchor.y - (anchor.y - base.y) * ratio,
         w,
         h: w * FULL.h / FULL.w
       });
     });
+  }
+
+  function isDoubleTap(e: PointerEvent<SVGSVGElement>): boolean {
+    const previous = lastTap.current;
+    const now = performance.now();
+    const isDouble =
+      previous !== null &&
+      e.pointerType === previous.pointerType &&
+      now - previous.time <= 500 &&
+      Math.hypot(e.clientX - previous.x, e.clientY - previous.y) <= 32;
+
+    lastTap.current = isDouble
+      ? null
+      : {
+          time: now,
+          x: e.clientX,
+          y: e.clientY,
+          pointerType: e.pointerType,
+          view: { ...viewRef.current }
+        };
+    return isDouble;
   }
 
   function animateView(target: View) {
@@ -217,6 +262,7 @@ export default function FloorMap(props: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (touches.current.size === 2) {
+      lastTap.current = null;
       if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
       holdSelectTimer.current = null;
       if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
@@ -396,6 +442,9 @@ export default function FloorMap(props: Props) {
     gesture.current = null;
 
     const p = point(e.clientX, e.clientY);
+    const previousTap = lastTap.current;
+    const doubleTap = !g.moved && g.kind !== 'select' && isDoubleTap(e);
+    if (g.moved || g.kind === 'select') lastTap.current = null;
 
     if (g.moved) {
       if (g.kind === 'move') {
@@ -422,6 +471,14 @@ export default function FloorMap(props: Props) {
         if (g.itemId) selectedIds.push(g.itemId);
         props.onSelectionChange([...new Set(selectedIds)]);
       }
+    } else if (doubleTap) {
+      if (g.itemId) props.onSelectionChange([g.itemId]);
+      const sourceView = previousTap?.view;
+      zoom(
+        1.3,
+        sourceView ? pointInView(e.clientX, e.clientY, sourceView) : p,
+        sourceView
+      );
     } else if (g.itemId) {
       const isOnlySelected = props.selectedFurnitureIds.length === 1
         && props.selectedFurnitureIds[0] === g.itemId;
@@ -474,6 +531,7 @@ export default function FloorMap(props: Props) {
     touches.current.delete(e.pointerId);
     gesture.current = null;
     pinch.current = null;
+    lastTap.current = null;
 
     setDragDelta({ x: 0, y: 0 });
     setSelectionBox(null);
@@ -487,29 +545,10 @@ export default function FloorMap(props: Props) {
     () => new Map(props.types.map(type => [type.ftype, type.name])),
     [props.types]
   );
-  const nearestFurnitureDistanceById = useMemo(() => {
-    const distances = new Map<string, number>();
-    props.furniture.forEach(item => distances.set(item.id, Infinity));
-
-    for (let i = 0; i < props.furniture.length; i++) {
-      const current = props.furniture[i];
-
-      for (let j = i + 1; j < props.furniture.length; j++) {
-        const other = props.furniture[j];
-        const distance = Math.hypot(other.x - current.x, other.y - current.y);
-
-        if (distance < (distances.get(current.id) ?? Infinity)) {
-          distances.set(current.id, distance);
-        }
-        if (distance < (distances.get(other.id) ?? Infinity)) {
-          distances.set(other.id, distance);
-        }
-      }
-    }
-
-    return distances;
-  }, [props.furniture]);
-
+  const furnitureTypesById = useMemo(
+    () => new Map(props.types.map(type => [type.ftype, type])),
+    [props.types]
+  );
   const zoomLevel = FULL.w / view.w;
 
   return (
@@ -553,21 +592,27 @@ export default function FloorMap(props: Props) {
         ))}
 
         {props.furniture.map(item => {
-          const occupied = item.seats.filter(
+          const occupiedSeats = item.seats.filter(
             seat => getSeatObservation(seat) === 'occupied'
           ).length;
           const observed = item.seats.filter(
             seat => getSeatObservation(seat) !== 'not-observed'
           ).length;
+          const extraOccupants =
+            props.extraOccupantsByFurniture?.[item.id] ?? 0;
+          const occupied = occupiedSeats + extraOccupants;
+          const overCapacity = occupied > item.seats.length;
 
           const selected = selectedFurnitureIdSet.has(item.id);
 
-          const close = nearestFurnitureDistanceById.get(item.id) ?? Infinity;
-          const r = Math.max(3 / zoomLevel,
-            Math.min(10 / zoomLevel, close * 0.38)
-          );
-
           const label = furnitureTypeNamesById.get(item.typeId) ?? 'Furniture';
+          const furnitureType = furnitureTypesById.get(item.typeId);
+          const glyphBounds = getFurnitureGlyphBounds(
+            furnitureType?.shape,
+            furnitureType?.mapIcon
+          );
+          const glyphScale = 20 / Math.max(glyphBounds.width, glyphBounds.height) / zoomLevel;
+          const numberSize = 9 / zoomLevel;
 
           return (
             <g
@@ -583,6 +628,8 @@ export default function FloorMap(props: Props) {
                 props.highlightedFurnitureTypeId === item.typeId
                   ? 'marker-type-highlighted'
                   : ''
+              } ${
+                overCapacity ? 'marker-over-capacity' : ''
               }`}
               transform={`translate(${
                 item.x +
@@ -595,35 +642,44 @@ export default function FloorMap(props: Props) {
             >
               {selected && (
                 <circle
-                  r={r + 3 / zoomLevel}
+                  r={13 / zoomLevel}
                   fill="none"
                   stroke="#176b5e"
-                  strokeWidth={2 / zoomLevel}
+                  strokeWidth={2}
                 />
               )}
               {props.activeFurnitureId === item.id && (
                 <circle
                   className="marker-detail-halo"
-                  r={r + 6 / zoomLevel}
+                  r={16 / zoomLevel}
+                />
+              )}
+              {overCapacity && (
+                <circle
+                  className="marker-over-capacity-halo"
+                  r={17 / zoomLevel}
                 />
               )}
 
-             {/* Keep the marker and number the same visual size */}
-{(() => {
-  const markerRadius = 10 / zoomLevel;
-  const numberSize = 9 / zoomLevel;
+      <g transform={`scale(${glyphScale})`}>
+        {furnitureType?.mapIcon || furnitureType?.shape
+          ? <FurnitureGlyph
+              shape={furnitureType.shape}
+              mapIcon={furnitureType.mapIcon}
+              fill={furnitureType.color ?? '#ffffff'}
+              stroke={overCapacity ? '#b9382a' : selected ? '#176b5e' : '#418b78'}
+              strokeWidth={2}
+            />
+          : <circle
+              className="furniture-glyph"
+              r={8}
+              fill={furnitureType?.color ?? '#ffffff'}
+              stroke={overCapacity ? '#b9382a' : selected ? '#176b5e' : '#418b78'}
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+            />}
+      </g>
 
-  return (
-    <>
-      {/* Furniture circle */}
-      <circle
-        r={markerRadius}
-        fill={selected ? '#176b5e' : '#ffffff'}
-        stroke={selected ? '#ffffff' : '#418b78'}
-        strokeWidth={2 / zoomLevel}
-      />
-
-      {/* Occupancy number */}
       <text
         x={0}
         y={0}
@@ -631,28 +687,27 @@ export default function FloorMap(props: Props) {
         textAnchor="middle"
         fontSize={numberSize}
         fontWeight={400}
-        fill={selected ? '#ffffff' : '#176b5e'}
+        fill={getFurnitureLabelColor(furnitureType?.color)}
         stroke="none"
         pointerEvents="none"
         style={{
           fontSize: `${numberSize}px`,
-          fill: selected ? '#ffffff' : '#176b5e'
+          fill: getFurnitureLabelColor(furnitureType?.color)
         }}
       >
-        {observed ? `${occupied}/${observed}` : '—'}
+        {observed || extraOccupants > 0
+          ? `${occupied}/${item.seats.length}`
+          : '—'}
       </text>
 
-      {/* Invisible click target */}
       <circle
-        r={Math.max(markerRadius, 12 / zoomLevel)}
+        r={12 / zoomLevel}
         fill="transparent"
         stroke="none"
       />
-    </>
-  );
-})()}
               <title>
-                {label}: {observed ? `${occupied} occupied of ${observed} observed` : 'No seats observed'} (${item.seats.length} seats)
+                {label}: {occupied} occupied of {item.seats.length} available seats ({observed} observed)
+                {overCapacity ? ' · Over capacity' : ''}
               </title>
             </g>
           );

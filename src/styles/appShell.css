@@ -1,9 +1,8 @@
-/* App shell and navigation */
-
-/* App shell */
+/* Header */
 .app-header {
   box-shadow: 0 1px 0 var(--line);
 }
+
 .brand {
   display: flex;
   align-items: center;
@@ -51,12 +50,17 @@
   font-size: 11px;
 }
 
-/* Layout and navigation */
+/* Application layout and navigation */
 .app-layout {
   min-height: calc(100vh - 70px);
   display: flex;
 }
 .side-nav {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: calc(100vh - 70px);
+  overflow-y: auto;
   width: 225px;
   flex: none;
   background: #fff;

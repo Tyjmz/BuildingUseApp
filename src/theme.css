@@ -1,5 +1,6 @@
 /* Design tokens */
 :root {
+  /* Typography */
   --ion-font-family: "DM Sans", sans-serif;
   --font-body: "DM Sans", sans-serif;
   --font-heading: "Manrope", sans-serif;
@@ -15,6 +16,8 @@
   --text-xl: 23px;
   --text-2xl: 29px;
   --text-3xl: 54px;
+
+  /* Colors */
   --ion-color-primary: #176b5e;
   --ion-color-primary-rgb: 23, 107, 94;
   --ion-color-primary-contrast: #fff;
@@ -27,12 +30,14 @@
   --green: var(--ion-color-primary);
   --surface: #fff;
   --surface-map: #f7f8f5;
-  --border-control: #cbdcd3;
-  --radius-control: 8px;
-  --radius-card: 12px;
   --text-heading: #1d302b;
   --button-hover: #eaf4f0;
   --focus-ring: #dfb765;
+
+  /* Control shapes */
+  --border-control: #cbdcd3;
+  --radius-control: 8px;
+  --radius-card: 12px;
 }
 
 /* Base and typography */
@@ -103,12 +108,14 @@ ion-select {
   font-family: inherit;
 }
 
+/* Loading state */
 .screen-loading {
   padding: 24px;
   color: var(--muted);
   font-size: var(--text-sm);
 }
 
+/* Shared application controls */
 :where(.analytics-dashboard, .stage2-editor) button {
   border: 1px solid var(--border-control);
   border-radius: var(--radius-control);
@@ -131,6 +138,7 @@ ion-select {
   cursor: not-allowed;
 }
 
+/* Shared section headings */
 .section-title h2,
 .recent-heading h2,
 .analytics-panel h3,

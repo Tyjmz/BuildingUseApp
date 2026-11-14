@@ -102,18 +102,15 @@
   cursor: grabbing;
 }
 
-.stage2-selection-halo {
-  fill: none !important;
-  stroke: #176b5e;
+.stage2-item-highlight {
+  fill: none;
+  stroke: #e2ae19;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 
-.stage2-item-highlight {
-  fill: #f2c94c33;
-  stroke: #e2ae19;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
+.stage2-furniture.map-icon-highlighted .furniture-marker image {
+  filter: invert(1);
 }
 
 .stage2-sidebar {
@@ -236,6 +233,7 @@
   border-radius: 8px;
   background: #fbfdfb;
   box-shadow: 0 1px 2px #173d3708;
+  cursor: pointer;
 }
 
 .stage2-item-seats {

@@ -61,6 +61,24 @@
   border-bottom: 1px solid #edf0ee;
   gap: 4px;
 }
+.modal-furniture.is-over-capacity {
+  border-bottom-color: #e4b7a9;
+  background: #fff9f7;
+}
+.modal-furniture.is-over-capacity span {
+  color: #b9382a;
+}
+.modal-furniture em {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #fff0eb;
+  color: #b9382a;
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 700;
+}
 .modal-furniture strong {
   font-size: 11px;
 }

@@ -20,6 +20,11 @@ function isSurvey(value: unknown): value is Survey {
     typeof survey.floorId === 'number' &&
     typeof survey.floorName === 'string' &&
     (!survey.regions || Array.isArray(survey.regions)) &&
+    (!survey.extraOccupantsByFurniture ||
+      (typeof survey.extraOccupantsByFurniture === 'object' &&
+        !Array.isArray(survey.extraOccupantsByFurniture) &&
+        Object.values(survey.extraOccupantsByFurniture)
+          .every(count => Number.isInteger(count) && count > 0))) &&
     Array.isArray(survey.furniture) &&
     survey.furniture.every((item) => {
       if (!item || typeof item !== 'object') return false;

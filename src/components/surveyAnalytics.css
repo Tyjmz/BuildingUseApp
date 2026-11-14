@@ -51,6 +51,11 @@
   color: var(--ink);
 }
 
+.analytics-filter-hint {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .analytics-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -80,6 +85,10 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+}
+
+.analytics-usage-columns {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .analytics-panel {
@@ -184,8 +193,84 @@
 }
 
 .analytics-selection {
+  margin-top: 16px;
+  padding: 14px;
+  background: #f7faf8;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.analytics-selection-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.analytics-selection-heading h4,
+.analytics-selection h5 {
+  margin: 0;
   font-size: var(--text-sm);
-  font-weight: var(--font-weight-semibold);
+}
+
+.analytics-selection-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.analytics-area-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.analytics-area-summary > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.analytics-area-summary span,
+.analytics-area-reading span,
+.analytics-area-reading small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.analytics-area-summary strong {
+  font-size: var(--text-sm);
+}
+
+.analytics-selection h5 {
+  margin-bottom: 6px;
+}
+
+.analytics-area-reading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.analytics-area-reading > div {
+  display: grid;
+  gap: 2px;
+}
+
+.analytics-area-reading > strong {
+  text-align: right;
+}
+
+.analytics-area-reading small {
+  grid-column: 1 / -1;
 }
 
 .analytics-activity {
@@ -194,6 +279,41 @@
   border-bottom: 1px solid #edf1ed;
   padding: 10px 0;
   font-size: var(--text-sm);
+}
+
+.analytics-no-data-list {
+  display: grid;
+}
+
+.analytics-no-data-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.analytics-no-data-row > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.analytics-no-data-row strong {
+  overflow-wrap: anywhere;
+}
+
+.analytics-no-data-row small,
+.analytics-no-data-row > span {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.analytics-no-data-row > span {
+  flex: 0 0 auto;
+  text-align: right;
 }
 
 .analytics-empty {
@@ -217,8 +337,16 @@
     grid-template-columns: 1fr;
   }
 
+  .analytics-usage-columns {
+    grid-template-columns: 1fr;
+  }
+
   .analytics-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .analytics-area-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

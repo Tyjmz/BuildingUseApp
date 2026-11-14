@@ -25,6 +25,59 @@ export function setSeatObservation<T extends SeatLike>(
   };
 }
 
+export function toggleSeatObservation<T extends SeatLike>(seat: T): T {
+  return setSeatObservation(
+    seat,
+    getSeatObservation(seat) === 'occupied' ? 'unoccupied' : 'occupied'
+  );
+}
+
+export function adjustSurveyItemOccupancy<T extends SeatLike>(
+  seats: T[],
+  extraOccupants: number,
+  direction: -1 | 1,
+): { seats: T[]; extraOccupants: number } {
+  const currentExtraOccupants = Math.max(0, Math.floor(extraOccupants));
+
+  if (direction === 1) {
+    const availableIndex = seats.findIndex(
+      seat => getSeatObservation(seat) !== 'occupied'
+    );
+    if (availableIndex === -1) {
+      return { seats, extraOccupants: currentExtraOccupants + 1 };
+    }
+
+    return {
+      seats: seats.map((seat, index) =>
+        index === availableIndex ? setSeatObservation(seat, 'occupied') : seat
+      ),
+      extraOccupants: currentExtraOccupants
+    };
+  }
+
+  if (currentExtraOccupants > 0) {
+    return { seats, extraOccupants: currentExtraOccupants - 1 };
+  }
+
+  let occupiedIndex = -1;
+  for (let index = seats.length - 1; index >= 0; index -= 1) {
+    if (getSeatObservation(seats[index]) === 'occupied') {
+      occupiedIndex = index;
+      break;
+    }
+  }
+  if (occupiedIndex === -1) {
+    return { seats, extraOccupants: currentExtraOccupants };
+  }
+
+  return {
+    seats: seats.map((seat, index) =>
+      index === occupiedIndex ? setSeatObservation(seat, 'unoccupied') : seat
+    ),
+    extraOccupants: currentExtraOccupants
+  };
+}
+
 export function countSeatObservations(seats: SeatLike[]) {
   return seats.reduce(
     (counts, seat) => {

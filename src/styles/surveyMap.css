@@ -115,9 +115,10 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   justify-content: center;
   min-height: 76px;
+  padding: 4px;
   border: 1px solid #dbe5df;
   border-radius: 9px;
   background: #fafcfb;
@@ -129,15 +130,27 @@
     border-color 0.15s ease;
 }
 
-.seat-tile select {
-  max-width: 100%;
-  min-width: 0;
+.seat-tile-toggle {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
   border: 0;
+  border-radius: 5px;
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: center;
   cursor: pointer;
+}
+
+.seat-tile-toggle:focus-visible {
+  outline: 2px solid #176b5e;
+  outline-offset: 1px;
 }
 
 .seat-tile:hover {
@@ -190,6 +203,18 @@
 
 .floor-map-stage1 .furniture-marker.marker-selected text {
   fill: #ffffff;
+}
+
+.floor-map-stage1 .furniture-marker.marker-over-capacity:not(.marker-selected) text {
+  fill: #b9382a;
+}
+
+.floor-map-stage1 .furniture-marker .marker-over-capacity-halo {
+  fill: #fff4f1;
+  stroke: #b9382a;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
 .floor-map-stage1 .furniture-marker circle[fill="transparent"] {

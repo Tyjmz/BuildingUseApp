@@ -1,10 +1,19 @@
 import { loadPublishedLayout } from './layoutStore.ts';
-import floorPlanData from '../data/floorplans.json';
-import areaData from '../data/areas.json';
-import furnitureTypes from '../data/furniture.json';
-import defaultLayout from '../data/default-layout.json';
+import floorPlanData from '../data/floorplans.json' with { type: 'json' };
+import areaData from '../data/areas.json' with { type: 'json' };
+import defaultLayout from '../data/default-layout.json' with { type: 'json' };
 import { getSeatObservation, setSeatObservation } from './seatObservation.ts';
 import type { SeatObservation } from './seatObservation.ts';
+import {
+  CURRENT_LIBRARY_WORKSPACE_ID,
+  getLatestFurnitureCatalogDefinition,
+  listFurnitureCatalogItems
+} from './furnitureCatalog.ts';
+import type {
+  CatalogDimensions,
+  FurnitureMapIcon,
+  FurnitureShape
+} from './furnitureCatalog.ts';
 
 /** The application uses these small, stable interfaces so screens do not depend on file formats. */
 export type Floor = { id: number; name: string; image: string };
@@ -19,13 +28,25 @@ export type Survey = {
   floorId: number;
   floorName: string;
   furniture: FurnitureItem[];
+  extraOccupantsByFurniture?: Record<string, number>;
 
   // Stage 2: Historical layout snapshot
   layoutId?: string;
   layoutVersion?: number;
   regions?: Region[];
 };
-export type FurnitureType = { ftype: number; name: string; seats: number; image: string };
+export type FurnitureType = {
+  ftype: number;
+  name: string;
+  seats: number;
+  image: string;
+  shape?: FurnitureShape;
+  color?: string;
+  dimensionsCm?: CatalogDimensions;
+  mapIcon?: FurnitureMapIcon;
+  isActive?: boolean;
+  catalogTypeId?: number;
+};
 
 const SAVED_SURVEYS_KEY = 'spaceuse.surveys.v1';
 const SAVED_LAYOUTS_KEY = 'spaceuse.layouts.v1';
@@ -58,16 +79,38 @@ export function getRegions(floorName: string): Region[] {
   }));
 }
 
-/** Exposes original furniture labels and icon paths without binding screens to imported JSON. */
-export function getFurnitureTypes(): FurnitureType[] { return furnitureTypes as FurnitureType[]; }
+/** Reads the active and archived definitions from one workspace-scoped catalog. */
+export function getFurnitureTypes(
+  workspaceId = CURRENT_LIBRARY_WORKSPACE_ID
+): FurnitureType[] {
+  const items = listFurnitureCatalogItems(workspaceId);
+  return items.map(item => {
+    const definition = getLatestFurnitureCatalogDefinition(item, items);
+    return {
+      ftype: item.ftype,
+      name: definition.name,
+      seats: definition.capacity,
+      image: '',
+      shape: definition.shape,
+      color: definition.color,
+      dimensionsCm: definition.dimensionsCm,
+      mapIcon: definition.mapIcon,
+      isActive: item.active,
+      catalogTypeId: definition.ftype
+    };
+  });
+}
 
 /** Builds a usable starting furniture layout by converting the supplied example layout. */
 export function getInitialFurniture(floorName: string): FurnitureItem[] {
   const layout = defaultLayout as Record<string, any>;
+  const definitionsByTypeId = new Map(
+    getFurnitureTypes().map(type => [type.ftype, type])
+  );
   const items = Object.values(layout[floorName] ?? {}).map((item: any) => {
     // Some legacy layout records omit furniture type; use a standard table as a safe visual fallback.
     const requestedTypeId = Number(item.ftype) || 1;
-    const definition = getFurnitureTypes().find((type) => type.ftype === requestedTypeId);
+    const definition = definitionsByTypeId.get(requestedTypeId);
     const typeId = definition ? requestedTypeId : 1;
     return {
       id: `f-${item.fid}`, x: Number(item.x), y: Number(item.y), typeId,
@@ -101,8 +144,20 @@ function isSurveyRecord(value: unknown): value is Survey {
 }
 
 function normalizeSurvey(survey: Survey): Survey {
+  const furnitureIds = new Set(survey.furniture.map(item => item.id));
+  const extraOccupantsByFurniture = Object.fromEntries(
+    Object.entries(survey.extraOccupantsByFurniture ?? {}).filter(
+      ([itemId, count]) =>
+        furnitureIds.has(itemId) && Number.isInteger(count) && count > 0
+    )
+  );
+
   return {
     ...survey,
+    extraOccupantsByFurniture:
+      Object.keys(extraOccupantsByFurniture).length > 0
+        ? extraOccupantsByFurniture
+        : undefined,
     furniture: survey.furniture
       .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.seats))
       .map((item) => ({
@@ -177,21 +232,31 @@ export function summarizeSurvey(survey: Survey) {
   const observed = seats.filter((seat) => getSeatObservation(seat) !== 'not-observed').length;
   const occupied = seats.filter((seat) => getSeatObservation(seat) === 'occupied').length;
   const roomOccupants = survey.furniture.reduce((sum, item) => sum + Number(item.roomOccupants ?? 0), 0);
+  const extraOccupants = survey.furniture.reduce(
+    (sum, item) => sum + Number(survey.extraOccupantsByFurniture?.[item.id] ?? 0),
+    0
+  );
+  const occupants = occupied + roomOccupants + extraOccupants;
   return {
     furnitureCount: survey.furniture.length,
     seats: seats.length,
     observed,
-    occupied: occupied + roomOccupants,
-    occupancy: observed ? Math.round((occupied / observed) * 100) : null
+    occupied: occupants,
+    occupancy: observed && seats.length
+      ? Math.round((occupants / seats.length) * 100)
+      : null
   };
 }
 
 /** Triggers a browser download while keeping export mechanics outside screen components. */
 export function downloadSurvey(survey: Survey, format: 'json' | 'csv' = 'json'): void {
   const normalizedSurvey = normalizeSurvey(survey);
+  const furnitureNamesByTypeId = new Map(
+    getFurnitureTypes().map(type => [type.ftype, type.name])
+  );
   const rows = survey.furniture.flatMap((item) => item.seats.map((seat, index) => ({
     survey: survey.title, surveyor: survey.surveyor, floor: survey.floorName, furnitureId: item.id,
-    furniture: getFurnitureTypes().find((type) => type.ftype === item.typeId)?.name ?? 'Furniture',
+    furniture: furnitureNamesByTypeId.get(item.typeId) ?? 'Furniture',
     seat: index + 1,
     observation: getSeatObservation(seat),
     observed: getSeatObservation(seat) !== 'not-observed',

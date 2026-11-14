@@ -1,0 +1,330 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent, ChangeEvent } from 'react';
+import { IonButton, IonIcon } from '@ionic/react';
+import { addOutline, archiveOutline, pencilOutline } from 'ionicons/icons';
+import FurnitureGlyph from './FurnitureGlyph';
+import {
+  FURNITURE_SHAPES,
+  DEFAULT_FURNITURE_COLOR,
+  archiveFurnitureCatalogItem,
+  createFurnitureCatalogItem,
+  getDefaultFootprint,
+  listFurnitureCatalogItems,
+  loadFurnitureCatalogImage,
+  saveFurnitureCatalogImage,
+  updateFurnitureCatalogItem
+} from '../services/furnitureCatalog';
+import type {
+  FurnitureCatalogInput,
+  FurnitureCatalogItem,
+  FurnitureShape
+} from '../services/furnitureCatalog';
+
+type Props = { onCatalogChanged: () => void };
+type EditorState = {
+  item: FurnitureCatalogItem | null;
+  name: string;
+  shape: FurnitureShape;
+  color: string;
+  capacity: string;
+  modelNumber: string;
+  widthCm: string;
+  depthCm: string;
+  file: File | null;
+  removeImage: boolean;
+};
+
+function blankEditor(): EditorState {
+  return {
+    item: null,
+    name: '',
+    shape: 'rectangle',
+    color: DEFAULT_FURNITURE_COLOR,
+    capacity: '1',
+    modelNumber: '',
+    widthCm: '',
+    depthCm: '',
+    file: null,
+    removeImage: false
+  };
+}
+
+export default function FurnitureItems({ onCatalogChanged }: Props) {
+  const [items, setItems] = useState(() => listFurnitureCatalogItems());
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const activeItems = items.filter(item => item.active);
+  const archivedItems = items.filter(item => !item.active);
+
+  useEffect(() => {
+    let disposed = false;
+    const urls: Record<string, string> = {};
+    Promise.all(items.filter(item => item.imageKey).map(async item => {
+      const url = await loadFurnitureCatalogImage(item.imageKey!);
+      if (url) urls[item.id] = url;
+    })).then(() => {
+      if (disposed) Object.values(urls).forEach(URL.revokeObjectURL);
+      else setImageUrls(urls);
+    }).catch(reason => {
+      if (!disposed) setError(reason instanceof Error ? reason.message : 'Could not load catalog photos.');
+      Object.values(urls).forEach(URL.revokeObjectURL);
+    });
+    return () => {
+      disposed = true;
+      Object.values(urls).forEach(URL.revokeObjectURL);
+    };
+  }, [items]);
+
+  function reload() {
+    const next = listFurnitureCatalogItems();
+    setItems(next);
+    onCatalogChanged();
+  }
+
+  function editItem(item?: FurnitureCatalogItem) {
+    if (!item) {
+      setEditor(blankEditor());
+      setError('');
+      return;
+    }
+    setEditor({
+      item,
+      name: item.name,
+      shape: item.shape,
+      color: item.color ?? DEFAULT_FURNITURE_COLOR,
+      capacity: String(item.capacity),
+      modelNumber: item.modelNumber ?? '',
+      widthCm: item.dimensionsCm ? String(item.dimensionsCm.widthCm) : '',
+      depthCm: item.dimensionsCm ? String(item.dimensionsCm.depthCm) : '',
+      file: null,
+      removeImage: false
+    });
+    setError('');
+  }
+
+  async function saveItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editor) return;
+    setError('');
+    try {
+      const hasWidth = editor.widthCm.trim() !== '';
+      const hasDepth = editor.depthCm.trim() !== '';
+      if (hasWidth !== hasDepth) {
+        throw new Error('Enter both width and depth, or leave both blank.');
+      }
+      const imageKey = editor.file
+        ? await saveFurnitureCatalogImage(editor.file)
+        : editor.removeImage
+          ? undefined
+          : editor.item?.imageKey;
+      const input: FurnitureCatalogInput = {
+        name: editor.name,
+        shape: editor.shape,
+        color: editor.color,
+        capacity: Number(editor.capacity),
+        modelNumber: editor.modelNumber,
+        ...(editor.item?.mapIcon ? { mapIcon: editor.item.mapIcon } : {}),
+        ...(hasWidth && hasDepth ? {
+          dimensionsCm: {
+            widthCm: Number(editor.widthCm),
+            depthCm: Number(editor.depthCm)
+          }
+        } : {}),
+        ...(imageKey ? { imageKey } : {})
+      };
+      if (editor.item) updateFurnitureCatalogItem(editor.item.id, input);
+      else createFurnitureCatalogItem(input);
+      setEditor(null);
+      reload();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save this item.');
+    }
+  }
+
+  function archiveItem(item: FurnitureCatalogItem) {
+    const confirmed = window.confirm(
+      `Remove "${item.name}" from the active catalog? Its definition will be archived for existing layouts and surveys.`
+    );
+    if (!confirmed) return;
+    try {
+      archiveFurnitureCatalogItem(item.id);
+      reload();
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not archive this item.');
+    }
+  }
+
+  function selectImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null;
+    setEditor(current => current ? { ...current, file } : current);
+    event.target.value = '';
+  }
+
+  function renderEditor() {
+    if (!editor) return null;
+
+    return (
+      <form className="catalog-editor" onSubmit={saveItem}>
+        <div className="catalog-section-heading">
+          <h2>{editor.item ? `Edit ${editor.item.name}` : 'Create catalog item'}</h2>
+          <button type="button" className="catalog-close" onClick={() => setEditor(null)}>Close</button>
+        </div>
+        {editor.item && (
+          <p className="catalog-version-note">
+            Saving creates a new catalog revision. Placed items use its latest appearance; earlier definitions remain archived.
+          </p>
+        )}
+        <div className="catalog-form-grid">
+          <label>
+            Item name
+            <input required maxLength={100} value={editor.name} onChange={event => setEditor({ ...editor, name: event.target.value })} />
+          </label>
+          <label>
+            Map shape
+            <select value={editor.shape} onChange={event => setEditor({ ...editor, shape: event.target.value as FurnitureShape })}>
+              {FURNITURE_SHAPES.map(shape => <option key={shape} value={shape}>{shape}</option>)}
+            </select>
+          </label>
+          <label>
+            Map color
+            <input type="color" value={editor.color} onChange={event => setEditor({ ...editor, color: event.target.value })} />
+          </label>
+          <label>
+            Seating capacity
+            <input required type="number" min="1" step="1" value={editor.capacity} onChange={event => setEditor({ ...editor, capacity: event.target.value })} />
+          </label>
+          <label>
+            Item / model number <span className="catalog-optional">(optional)</span>
+            <input maxLength={80} value={editor.modelNumber} onChange={event => setEditor({ ...editor, modelNumber: event.target.value })} />
+          </label>
+          <label>
+            Width (cm) <span className="catalog-optional">(optional)</span>
+            <input type="number" min="0.1" step="0.1" value={editor.widthCm} onChange={event => setEditor({ ...editor, widthCm: event.target.value })} />
+          </label>
+          <label>
+            Depth (cm) <span className="catalog-optional">(optional)</span>
+            <input type="number" min="0.1" step="0.1" value={editor.depthCm} onChange={event => setEditor({ ...editor, depthCm: event.target.value })} />
+          </label>
+          <label className="catalog-image-field">
+            Catalog photo <span className="catalog-optional">(optional)</span>
+            <input type="file" accept="image/*" onChange={selectImage} />
+            <small>Saved separately from the map shape; image data is not stored in localStorage.</small>
+          </label>
+        </div>
+        {editor.item?.imageKey && (
+          <label className="catalog-remove-image">
+            <input type="checkbox" checked={editor.removeImage} onChange={event => setEditor({ ...editor, removeImage: event.target.checked })} />
+            Remove the existing catalog photo
+          </label>
+        )}
+        {editor.file && <p className="catalog-file-name">Selected: {editor.file.name}</p>}
+        <div className="catalog-editor-actions">
+          <button type="button" onClick={() => setEditor(null)}>Cancel</button>
+          <button type="submit" className="catalog-save">Save item</button>
+        </div>
+      </form>
+    );
+  }
+
+  function itemCard(item: FurnitureCatalogItem, archived = false) {
+    const footprint = item.dimensionsCm ?? getDefaultFootprint(item.shape);
+    return (
+      <div className="catalog-item-entry" key={item.id}>
+        <article className={`catalog-item${archived ? ' catalog-item-archived' : ''}`}>
+          <div className="catalog-item-shape" aria-hidden="true">
+            <svg viewBox="-12 -12 24 24">
+              <FurnitureGlyph
+                shape={item.shape}
+                mapIcon={item.mapIcon}
+                fill={item.color ?? DEFAULT_FURNITURE_COLOR}
+                stroke="#176b5e"
+                strokeWidth={1.5}
+              />
+            </svg>
+          </div>
+          <div className="catalog-item-main">
+            <div className="catalog-item-title">
+              <h3>{item.name}</h3>
+              {archived && <span className="catalog-archived-tag">Archived</span>}
+            </div>
+            <p>
+              {item.shape} · {item.capacity} {item.capacity === 1 ? 'seat' : 'seats'}
+              {item.modelNumber ? ` · Model ${item.modelNumber}` : ''}
+            </p>
+            <p className="catalog-footprint">
+              {item.dimensionsCm
+                ? `Dimensions: ${footprint.widthCm} × ${footprint.depthCm} cm`
+                : `Approximate / not measured · ${footprint.widthCm} × ${footprint.depthCm} cm`}
+            </p>
+          </div>
+          {imageUrls[item.id] && (
+            <img className="catalog-photo" src={imageUrls[item.id]} alt={`${item.name} catalog photo`} />
+          )}
+          {!archived && (
+            <div className="catalog-item-actions">
+              <button type="button" aria-label={`Edit ${item.name}`} onClick={() => editItem(item)}>
+                <IonIcon icon={pencilOutline} />
+              </button>
+              <button type="button" aria-label={`Remove ${item.name}`} onClick={() => archiveItem(item)}>
+                <IonIcon icon={archiveOutline} />
+              </button>
+            </div>
+          )}
+        </article>
+        {!archived && editor?.item?.id === item.id && renderEditor()}
+      </div>
+    );
+  }
+
+  return (
+    <section className="furniture-catalog">
+      <div className="page-heading compact">
+        <div className="catalog-heading-copy">
+          <div className="eyebrow">INSTITUTION CATALOG</div>
+          <h1>Furniture / Items</h1>
+          <p>Manage reusable item types for layouts and future surveys.</p>
+          <details className="catalog-more-info">
+            <summary>More info</summary>
+            <div className="catalog-info-content">
+              <div className="catalog-local-notice" role="note">
+                Development-only catalog editor. This prototype saves on this device only; the name-entry screen is not admin authorization.
+              </div>
+              <p className="catalog-photo-note">
+                The optional photo is for the catalog only. Map placement uses the selected shape. Dimensions do not imply an accurate scale before floor-plan calibration.
+              </p>
+            </div>
+          </details>
+        </div>
+        <IonButton className="catalog-add-button" onClick={() => editItem()}>
+          <IonIcon slot="start" icon={addOutline} /> Add item
+        </IonButton>
+      </div>
+
+      {editor && !editor.item && renderEditor()}
+      {error && <div className="catalog-error" role="alert">{error}</div>}
+
+      <section className="catalog-section" aria-labelledby="active-catalog-heading">
+        <div className="catalog-section-heading">
+          <h2 id="active-catalog-heading">Active items</h2>
+          <span>{activeItems.length} items</span>
+        </div>
+        {activeItems.length
+          ? <div className="catalog-item-list">{activeItems.map(item => itemCard(item))}</div>
+          : <p className="catalog-empty">No active items yet. Create an item to make it available in Layout Builder.</p>}
+      </section>
+
+      {archivedItems.length > 0 && (
+        <section className="catalog-section" aria-labelledby="archived-catalog-heading">
+          <div className="catalog-section-heading">
+            <h2 id="archived-catalog-heading">Archived definitions</h2>
+            <span>Kept for saved layouts and surveys</span>
+          </div>
+          <div className="catalog-item-list">{archivedItems.map(item => itemCard(item, true))}</div>
+        </section>
+      )}
+
+    </section>
+  );
+}

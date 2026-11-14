@@ -29,6 +29,13 @@
   font-size: 12px;
   color: #98a39e;
 }
+.occupancy-summary > div:first-child .survey-over-capacity-note {
+  display: block;
+  margin-top: 4px;
+  color: #b9382a;
+  font-size: 10px;
+  font-weight: 700;
+}
 .occupancy-ring {
   width: 46px;
   height: 46px;

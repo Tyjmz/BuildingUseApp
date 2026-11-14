@@ -1,6 +1,4 @@
 /* Responsive application layouts */
-
-/* Responsive */
 @media (max-width: 1050px) {
   .main-content {
     padding: 34px 28px;
@@ -59,6 +57,7 @@
     min-height: calc(100vh - 60px);
   }
   .side-nav {
+    height: calc(100vh - 60px);
     width: 57px;
     padding: 18px 7px;
   }

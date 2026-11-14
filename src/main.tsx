@@ -15,6 +15,7 @@ import './styles/surveyWorkspace.css';
 import './styles/surveyEditor.css';
 import './styles/analysis.css';
 import './styles/surveyMap.css';
+import './styles/furnitureItems.css';
 import './styles/responsive.css';
 import App from './App';
 

@@ -11,6 +11,10 @@ import type {
   Region
 } from '../services/spaceUseService';
 import { regionContainsFurniture } from '../services/mapGeometry';
+import FurnitureGlyph, {
+  getFurnitureGlyphBounds,
+  getFurnitureLabelColor
+} from './FurnitureGlyph';
 
 import {
   loadEditableLayout,
@@ -64,7 +68,9 @@ export default function LayoutBuilder({
   const [selectedFurnitureIds, setSelectedFurnitureIds] = useState<string[]>([]);
   const [hoveredFurnitureId, setHoveredFurnitureId] = useState<string | null>(null);
   const [focusedFurnitureId, setFocusedFurnitureId] = useState<string | null>(null);
-  const [typeId, setTypeId] = useState(furnitureTypes[0]?.ftype ?? 1);
+  const [typeId, setTypeId] = useState(
+    furnitureTypes.find(type => type.isActive !== false)?.ftype ?? 0
+  );
   const [points, setPoints] = useState<Point[]>([]);
   const [areaNameRequest, setAreaNameRequest] = useState<AreaNameRequest | null>(null);
   const [areaName, setAreaName] = useState('');
@@ -82,11 +88,20 @@ export default function LayoutBuilder({
     pointerId: number;
     start: Point;
     startClient: Point;
+    originView: View;
     initialFurnitureId?: string;
     initialRegionId?: string;
     active: boolean;
+    panning: boolean;
   } | null>(null);
   const selectionHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapRef = useRef<{
+    time: number;
+    x: number;
+    y: number;
+    pointerType: string;
+    view: View;
+  } | null>(null);
 
   const dragRef = useRef<null | {
     kind: 'furniture' | 'vertex';
@@ -111,6 +126,7 @@ export default function LayoutBuilder({
     setView(FULL_VIEW);
     setSelectionBox(null);
     selectionGestureRef.current = null;
+    lastTapRef.current = null;
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
     selectionHoldTimerRef.current = null;
   }, [floorName]);
@@ -170,19 +186,51 @@ export default function LayoutBuilder({
     };
   }
 
-  function zoom(factor: number, anchor: Point) {
+  function svgPointInView(clientX: number, clientY: number, sourceView: View): Point {
+    const bounds = svgRef.current?.getBoundingClientRect();
+    if (!bounds) return { x: sourceView.x, y: sourceView.y };
+
+    return {
+      x: sourceView.x + (clientX - bounds.left) * sourceView.w / bounds.width,
+      y: sourceView.y + (clientY - bounds.top) * sourceView.h / bounds.height
+    };
+  }
+
+  function zoom(factor: number, anchor: Point, sourceView?: View) {
     setView(old => {
-      const w = clamp(old.w / factor, MIN_VIEW_WIDTH, FULL_VIEW.w);
-      const ratio = w / old.w;
+      const base = sourceView ?? old;
+      const w = clamp(base.w / factor, MIN_VIEW_WIDTH, FULL_VIEW.w);
+      const ratio = w / base.w;
       const h = w * FULL_VIEW.h / FULL_VIEW.w;
 
       return {
-        x: clamp(anchor.x - (anchor.x - old.x) * ratio, 0, FULL_VIEW.w - w),
-        y: clamp(anchor.y - (anchor.y - old.y) * ratio, 0, FULL_VIEW.h - h),
+        x: clamp(anchor.x - (anchor.x - base.x) * ratio, 0, FULL_VIEW.w - w),
+        y: clamp(anchor.y - (anchor.y - base.y) * ratio, 0, FULL_VIEW.h - h),
         w,
         h
       };
     });
+  }
+
+  function isDoubleTap(e: PointerEvent<SVGSVGElement>): boolean {
+    const previous = lastTapRef.current;
+    const now = performance.now();
+    const isDouble =
+      previous !== null &&
+      e.pointerType === previous.pointerType &&
+      now - previous.time <= 500 &&
+      Math.hypot(e.clientX - previous.x, e.clientY - previous.y) <= 32;
+
+    lastTapRef.current = isDouble
+      ? null
+      : {
+          time: now,
+          x: e.clientX,
+          y: e.clientY,
+          pointerType: e.pointerType,
+          view: { ...view }
+        };
+    return isDouble;
   }
 
   function focusRegion(region: Region, width: number) {
@@ -301,7 +349,10 @@ export default function LayoutBuilder({
 
   function addFurniture(p: Point) {
     const type = furnitureTypes.find(t => t.ftype === typeId);
-    if (!type) return;
+    if (!type || type.isActive === false) {
+      setNotice('No active furniture types are available. Add one in Furniture / Items.');
+      return;
+    }
 
     const item: FurnitureItem = {
       id: makeId(),
@@ -337,9 +388,11 @@ export default function LayoutBuilder({
       pointerId: e.pointerId,
       start,
       startClient: { x: e.clientX, y: e.clientY },
+      originView: { ...view },
       initialFurnitureId,
       initialRegionId,
-      active: false
+      active: false,
+      panning: false
     };
     svgRef.current?.setPointerCapture(e.pointerId);
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
@@ -443,19 +496,6 @@ export default function LayoutBuilder({
         e.clientY - selectionGesture.startClient.y
       );
 
-      if (!selectionGesture.active && distance > 3) {
-        selectionGestureRef.current = null;
-        if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
-        selectionHoldTimerRef.current = null;
-        setSelectionBox(null);
-
-        if (selectionGesture.initialFurnitureId) {
-          // A quick drag on furniture moves it; holding first starts box selection.
-        } else {
-          return;
-        }
-      }
-
       if (selectionGesture.active) {
         setSelectionBox({
           x: Math.min(current.x, selectionGesture.start.x),
@@ -464,6 +504,44 @@ export default function LayoutBuilder({
           h: Math.abs(current.y - selectionGesture.start.y)
         });
         return;
+      }
+
+      if (selectionGesture.panning || (distance > 3 && !selectionGesture.initialFurnitureId)) {
+        selectionGesture.panning = true;
+        if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
+        selectionHoldTimerRef.current = null;
+        setSelectionBox(null);
+        lastTapRef.current = null;
+
+        const bounds = svgRef.current?.getBoundingClientRect();
+        if (bounds) {
+          setView({
+            ...selectionGesture.originView,
+            x: clamp(
+              selectionGesture.originView.x -
+                (e.clientX - selectionGesture.startClient.x) *
+                selectionGesture.originView.w / bounds.width,
+              0,
+              FULL_VIEW.w - selectionGesture.originView.w
+            ),
+            y: clamp(
+              selectionGesture.originView.y -
+                (e.clientY - selectionGesture.startClient.y) *
+                selectionGesture.originView.h / bounds.height,
+              0,
+              FULL_VIEW.h - selectionGesture.originView.h
+            )
+          });
+        }
+        return;
+      }
+
+      if (distance > 3) {
+        selectionGestureRef.current = null;
+        if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
+        selectionHoldTimerRef.current = null;
+        setSelectionBox(null);
+        lastTapRef.current = null;
       }
     }
 
@@ -523,6 +601,7 @@ export default function LayoutBuilder({
       setSelectionBox(null);
 
       if (selectionGesture.active) {
+        lastTapRef.current = null;
         const end = svgPoint(e.clientX, e.clientY);
         const x1 = Math.min(end.x, selectionGesture.start.x);
         const x2 = Math.max(end.x, selectionGesture.start.x);
@@ -545,6 +624,33 @@ export default function LayoutBuilder({
         return;
       }
 
+      if (selectionGesture.panning) {
+        lastTapRef.current = null;
+        dragRef.current = null;
+        return;
+      }
+
+      const previousTap = lastTapRef.current;
+      if (isDoubleTap(e)) {
+        if (selectionGesture.initialFurnitureId) {
+          setSelectedFurnitureIds([selectionGesture.initialFurnitureId]);
+          setSelectedRegion(null);
+        } else if (selectionGesture.initialRegionId) {
+          setSelectedFurnitureIds([]);
+          setSelectedRegion(selectionGesture.initialRegionId);
+        }
+        const sourceView = previousTap?.view;
+        zoom(
+          1.3,
+          sourceView
+            ? svgPointInView(e.clientX, e.clientY, sourceView)
+            : svgPoint(e.clientX, e.clientY),
+          sourceView
+        );
+        dragRef.current = null;
+        return;
+      }
+
       if (selectionGesture.initialFurnitureId) {
         const sameSingleSelection = selectedFurnitureIds.length === 1
           && selectedFurnitureIds[0] === selectionGesture.initialFurnitureId;
@@ -552,6 +658,17 @@ export default function LayoutBuilder({
           sameSingleSelection ? [] : [selectionGesture.initialFurnitureId]
         );
         setSelectedRegion(null);
+      } else if (selectionGesture.initialRegionId) {
+        const region = doc.regions.find(
+          item => item.id === selectionGesture.initialRegionId
+        );
+        if (region) {
+          const shouldFitRegion =
+            view.w === FULL_VIEW.w || selectedRegion !== region.id;
+          setSelectedRegion(region.id);
+          setSelectedFurnitureIds([]);
+          if (shouldFitRegion) fitRegion(region);
+        }
       } else if (!selectionGesture.initialRegionId) {
         setSelectedFurnitureIds([]);
         setSelectedRegion(null);
@@ -586,6 +703,7 @@ export default function LayoutBuilder({
   function cancelPointer(e: PointerEvent<SVGSVGElement>) {
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
     selectionHoldTimerRef.current = null;
+    lastTapRef.current = null;
 
     if (selectionGestureRef.current?.pointerId === e.pointerId) {
       selectionGestureRef.current = null;
@@ -652,7 +770,7 @@ export default function LayoutBuilder({
 
   function publish() {
     if (!window.confirm(
-      'Publish this as the default layout for new surveys on this floor?'
+      'Publish this layout for new surveys on this floor?'
     )) return;
 
     try {
@@ -741,6 +859,7 @@ export default function LayoutBuilder({
                 aria-pressed={mode === m}
                 onClick={() => {
                   setMode(m);
+                  lastTapRef.current = null;
                   setPoints([]);
                 }}
               >
@@ -765,6 +884,7 @@ export default function LayoutBuilder({
             onPointerMove={handlePointerMove}
             onPointerUp={endDrag}
             onPointerCancel={cancelPointer}
+            onPointerLeave={() => setHoveredFurnitureId(null)}
           >
             <image
               href={`/assets/floorplans/libraryfloor${floorName.replace('Floor ', '')}.svg`}
@@ -790,61 +910,99 @@ export default function LayoutBuilder({
                   if (mode === 'select' || mode === 'vertices') {
                     e.stopPropagation();
                     beginSelectionGesture(e, undefined, region.id);
-                    const shouldFitRegion =
-                      view.w === FULL_VIEW.w || selectedRegion !== region.id;
-                    setSelectedRegion(region.id);
-                    setSelectedFurnitureIds([]);
-                    if (shouldFitRegion) fitRegion(region);
                   }
                 }}
               />
             ))}
 
-            {doc.furniture.map(item => (
-              <g
-                key={item.id}
-                data-object="furniture"
-                transform={`translate(${item.x} ${360 - item.y})`}
-                onPointerDown={e =>
-                  startDrag(e, 'furniture', item.id)
-                }
-                className={`stage2-furniture ${
-                  selectedFurnitureIds.includes(item.id) ? 'selected' : ''
-                }`}
-              >
-                {highlightedFurnitureId === item.id && (
-                  <circle
-                    className="stage2-item-highlight"
-                    r={16 / zoomLevel}
-                    strokeWidth={3 / zoomLevel}
-                  />
-                )}
-                {selectedFurnitureIds.includes(item.id) && (
-                  <circle
-                    className="stage2-selection-halo"
-                    r={13 / zoomLevel}
-                    fill="none"
-                    stroke="#176b5e"
-                    strokeWidth={2 / zoomLevel}
-                  />
-                )}
+            {doc.furniture.map(item => {
+              const type = furnitureTypes.find(candidate => candidate.ftype === item.typeId);
+              const selected = selectedFurnitureIds.includes(item.id);
+              const isHighlighted =
+                mode === 'select'
+                && selectedFurnitureIds.length > 1
+                && highlightedFurnitureId === item.id;
+              const footprint = type
+                ? getFurnitureGlyphBounds(type.shape, type.mapIcon)
+                : { width: 20, height: 20 };
+              const glyphScale =
+                20 / Math.max(footprint.width, footprint.height) / zoomLevel;
+              return (
                 <g
-                  className={`furniture-marker ${
-                    selectedFurnitureIds.includes(item.id) ? 'marker-selected' : ''
+                  key={item.id}
+                  data-object="furniture"
+                  transform={`translate(${item.x} ${360 - item.y})`}
+                  onPointerDown={e =>
+                    startDrag(e, 'furniture', item.id)
+                  }
+                  onPointerEnter={() => setHoveredFurnitureId(item.id)}
+                  onPointerLeave={() => setHoveredFurnitureId(current => current === item.id ? null : current)}
+                  className={`stage2-furniture ${selected ? 'selected' : ''} ${
+                    isHighlighted && type?.mapIcon ? 'map-icon-highlighted' : ''
                   }`}
                 >
-                  <circle r={10 / zoomLevel} />
+                  <g transform={`scale(${glyphScale})`}>
+                    <rect
+                      x={-footprint.width / 2}
+                      y={-footprint.height / 2}
+                      width={footprint.width}
+                      height={footprint.height}
+                      fill="transparent"
+                      pointerEvents="all"
+                      aria-hidden="true"
+                    />
+                    <g
+                      className={`furniture-marker ${selected ? 'marker-selected' : ''}`}
+                    >
+                      {type?.mapIcon || type?.shape
+                        ? <FurnitureGlyph
+                            shape={type.shape}
+                            mapIcon={type.mapIcon}
+                            fill={type.color ?? '#ffffff'}
+                            stroke={selected ? '#176b5e' : '#418b78'}
+                            strokeWidth={2}
+                          />
+                        : <circle
+                            className="furniture-glyph"
+                            r={10}
+                            fill={type?.color ?? '#ffffff'}
+                            stroke={selected ? '#176b5e' : '#418b78'}
+                            strokeWidth={2}
+                            vectorEffect="non-scaling-stroke"
+                          />}
+                    </g>
+                    {isHighlighted && !type?.mapIcon && (
+                      <g className="stage2-item-highlight" pointerEvents="none">
+                        {type?.shape
+                          ? <FurnitureGlyph
+                              shape={type.shape}
+                              fill="none"
+                              stroke="#e2ae19"
+                              strokeWidth={3}
+                            />
+                          : <circle
+                              r={10}
+                              fill="none"
+                              stroke="#e2ae19"
+                              strokeWidth={3}
+                            />}
+                      </g>
+                    )}
+                  </g>
                   <text
                     y={0}
                     dominantBaseline="central"
                     textAnchor="middle"
-                    style={{ fontSize: `${9 / zoomLevel}px` }}
+                    style={{
+                      fontSize: `${9 / zoomLevel}px`,
+                      fill: getFurnitureLabelColor(type?.color)
+                    }}
                   >
                     {item.seats.length}
                   </text>
                 </g>
-              </g>
-            ))}
+              );
+            })}
 
             {mode === 'vertices' &&
               doc.regions
@@ -972,20 +1130,25 @@ export default function LayoutBuilder({
           </details>
 
           <div className="stage2-sidebar-content">
-          {mode === 'furniture' && (
+          {mode === 'furniture' && furnitureTypes.some(type => type.isActive !== false) && (
             <label>
               Furniture type
               <select
                 value={typeId}
                 onChange={e => setTypeId(Number(e.target.value))}
               >
-                {furnitureTypes.map(type => (
+                {furnitureTypes.filter(type => type.isActive !== false).map(type => (
                   <option key={type.ftype} value={type.ftype}>
                     {type.name} · {type.seats} seats
                   </option>
                 ))}
               </select>
             </label>
+          )}
+          {mode === 'furniture' && !furnitureTypes.some(type => type.isActive !== false) && (
+            <p role="status" className="stage2-empty-furniture">
+              No active furniture types in this catalog. Add an item in Furniture / Items before placing furniture.
+            </p>
           )}
 
           {selectedArea && (
@@ -1002,13 +1165,16 @@ export default function LayoutBuilder({
               <div className="stage2-furniture-list" role="list" aria-label="Selected furniture">
                 {selectedFurnitureItems.map(item => (
                   <div className="stage2-furniture-row" role="listitem" key={item.id}>
-                    <div className="stage2-furniture-info">
+                    <div
+                      className="stage2-furniture-info"
+                      onPointerEnter={() => setHoveredFurnitureId(item.id)}
+                      onPointerLeave={() => setHoveredFurnitureId(current => current === item.id ? null : current)}
+                      onClick={() => setFocusedFurnitureId(item.id)}
+                    >
                       <button
                         type="button"
                         className="stage2-item-name"
                         title={furnitureTypes.find(type => type.ftype === item.typeId)?.name ?? 'Furniture'}
-                        onMouseEnter={() => setHoveredFurnitureId(item.id)}
-                        onMouseLeave={() => setHoveredFurnitureId(null)}
                         onFocus={() => setFocusedFurnitureId(item.id)}
                         onBlur={() => setFocusedFurnitureId(null)}
                       >
@@ -1048,7 +1214,7 @@ export default function LayoutBuilder({
           </div>
 
           <div className="stage2-save">
-            <button className="stage2-publish" onClick={publish}>Publish default layout</button>
+            <button className="stage2-publish" onClick={publish}>Publish layout</button>
             <button onClick={() => downloadLayout(doc)}>Export JSON</button>
           </div>
         </aside>

@@ -26,7 +26,15 @@ test('survey drafts round-trip independently and can be discarded', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       floorId: 1,
       floorName: 'Floor 1',
-      furniture: []
+      furniture: [{
+        id: 'table-1',
+        x: 5,
+        y: 5,
+        typeId: 1,
+        whiteboard: [],
+        seats: [{ occupied: true, observation: 'occupied', activity: [] }]
+      }],
+      extraOccupantsByFurniture: { 'table-1': 2 }
     },
     surveyProgressByFloor: {}
   };
@@ -34,6 +42,7 @@ test('survey drafts round-trip independently and can be discarded', () => {
   const saved = saveSurveyDraft(input);
   assert.equal(saved.survey.surveyor, 'Casey Surveyor');
   assert.equal(getSurveyDraft()?.survey.id, 'survey-1');
+  assert.equal(getSurveyDraft()?.survey.extraOccupantsByFurniture?.['table-1'], 2);
   assert.equal(globalThis.localStorage.getItem('spaceuse.surveys.v1'), null);
   clearSurveyDraft();
   assert.equal(getSurveyDraft(), null);

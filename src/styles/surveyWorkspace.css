@@ -122,9 +122,11 @@
   cursor: pointer;
   touch-action: none;
 }
+.furniture-marker .furniture-glyph {
+  filter: drop-shadow(0 2px 2px #183d3630);
+  vector-effect: non-scaling-stroke;
+}
 .furniture-marker circle {
-  fill: #fff;
-  stroke: #418b78;
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
   filter: drop-shadow(0 2px 2px #183d3630);
@@ -135,24 +137,14 @@
   pointer-events: none;
 }
 .marker-selected circle {
-  fill: #176b5e;
-  stroke: #fff;
-  stroke-width: 2.5;
+  stroke: #176b5e;
+  stroke-width: 2;
 }
 .marker-selected text {
   fill: #fff;
 }
 .map-overlay-edit {
   cursor: crosshair;
-}
-.map-overlay-edit .furniture-marker circle {
-  fill: #e3b969;
-  stroke: #fff;
-}
-
-.map-overlay-edit .marker-selected circle {
-  fill: #176b5e;
-  stroke: #fff;
 }
 
 .marker-detail-halo {
@@ -385,6 +377,10 @@
   border-radius: 7px;
   background: #fbfdfb;
 }
+.survey-selection-row.is-over-capacity {
+  border-color: #e4b7a9;
+  background: #fff9f7;
+}
 .survey-selection-name {
   min-width: 0;
   overflow: hidden;
@@ -405,8 +401,11 @@
   text-decoration: underline;
 }
 .survey-selection-seats {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   flex: 0 0 auto;
-  padding: 4px 8px;
+  padding: 2px 4px;
   border-radius: 999px;
   background: #eaf4ef;
   color: #40514b;
@@ -414,11 +413,47 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.survey-selection-seats span {
-  margin-right: 4px;
-  color: #829089;
-  font-weight: 400;
+.survey-selection-seats.is-over-capacity {
+  background: #fff0eb;
+  color: #a83226;
 }
+.survey-selection-count {
+  min-width: 24px;
+  text-align: center;
+}
+.survey-over-capacity {
+  min-width: 0;
+  color: #b9382a;
+  font-size: 8px;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.survey-selection-seats button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #d5e5dc;
+  border-radius: 50%;
+  background: #fff;
+  color: #357765;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.survey-selection-seats button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.survey-selection-seats button:focus-visible {
+  outline: 2px solid #176b5e;
+  outline-offset: 1px;
+}
+
 .survey-help {
   margin: 0;
   padding: 14px 19px;
