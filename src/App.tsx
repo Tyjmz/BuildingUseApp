@@ -4,14 +4,14 @@ import {
   IonAlert, IonApp, IonButton, IonContent, IonHeader, IonInput, IonModal, IonPage,
   IonSelect, IonSelectOption, IonTitle, IonToolbar,
 } from '@ionic/react';
-import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, peopleOutline, saveOutline, searchOutline } from 'ionicons/icons';
+import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, peopleOutline, saveOutline, searchOutline } from 'ionicons/icons';
 import { IonIcon } from '@ionic/react';
 import FloorMap from './components/FloorMap';
 import { loadPublishedLayout } from './services/layoutStore';
 import type { LayoutDocument } from './services/layoutStore';
 import { regionContainsFurniture } from './services/mapGeometry';
 import {
-  createSurvey, downloadSurvey, FurnitureItem, getFloors, getFurnitureTypes, getInitialFurniture,
+  applyPublishedLayoutToSurvey, createSurvey, downloadSurvey, FurnitureItem, getFloors, getFurnitureTypes, getInitialFurniture,
   getActiveFloorLayout, getRegions, getSavedLayouts, getSavedSurveys, importSurveys, saveSurvey, summarizeSurvey, Survey,
 } from './services/spaceUseService';
 import {
@@ -36,6 +36,7 @@ export default function App() {
   const [furnitureTypes, setFurnitureTypes] = useState(getFurnitureTypes);
   const [recoveredDraft, setRecoveredDraft] = useState<SurveyDraft | null>(() => getSurveyDraft());
   const [screen, setScreen] = useState<Screen>('login');
+  const [navOpen, setNavOpen] = useState(false);
   const [surveyor, setSurveyor] = useState(() => recoveredDraft?.survey.surveyor ?? '');
   const [firstName, setFirstName] = useState(() => recoveredDraft?.survey.surveyor.trim().split(/\s+/)[0] ?? '');
   const [lastName, setLastName] = useState(() => recoveredDraft?.survey.surveyor.trim().split(/\s+/).slice(1).join(' ') ?? '');
@@ -57,6 +58,18 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [pendingExitScreen, setPendingExitScreen] = useState<Screen | null>(null);
   const draftRef = useRef<SurveyDraftInput | null>(null);
+  const isMapScreen = screen === 'survey' || screen === 'layout';
+
+  useEffect(() => {
+    if (!navOpen) return;
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setNavOpen(false);
+    }
+
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [navOpen]);
 
   const floor = floors.find((candidate) => candidate.id === floorId) ?? floors[0];
   const draftToSave = useMemo<SurveyDraftInput | null>(() => {
@@ -399,6 +412,19 @@ export default function App() {
     <IonPage>
     <IonHeader className="app-header">
           <IonToolbar>
+            <div className="app-header-content">
+            {screen !== 'login' && (
+              <button
+                type="button"
+                className="nav-menu-toggle"
+                aria-label={navOpen ? 'Close workspace navigation' : 'Open workspace navigation'}
+                aria-controls="workspace-navigation"
+                aria-expanded={navOpen}
+                onClick={() => setNavOpen(open => !open)}
+              >
+                <IonIcon icon={menuOutline} />
+              </button>
+            )}
             <div className="brand">
               <img src="/assets/logo.svg" alt="Cal Poly Humboldt" />
               <span>
@@ -415,40 +441,61 @@ export default function App() {
                     .slice(0, 2)}
                 </span>
                 <span>{surveyor}</span>
-                <button aria-label="Sign out" onClick={() => setScreen('login')}>
+                <button aria-label="Sign out" onClick={() => {
+                  setNavOpen(false);
+                  setScreen('login');
+                }}>
                   <IonIcon icon={logOutOutline} />
                 </button>
               </div>
             )}
+            </div>
           </IonToolbar>
         </IonHeader>
         <IonContent fullscreen>
-          <div className="app-layout">
+          <div className={`app-layout${isMapScreen ? ' app-layout-map' : ''}`}>
             {screen !== 'login' && (
-              <aside className="side-nav">
+              <aside
+                id="workspace-navigation"
+                className={`side-nav${navOpen ? ' is-open' : ''}`}
+                aria-label="Workspace navigation"
+              >
                 <div className="nav-caption">WORKSPACE</div>
                 <button
                   className={screen === 'home' ? 'nav-active' : ''}
-                  onClick={() => requestScreenChange('home')}
+                  onClick={() => {
+                    setNavOpen(false);
+                    requestScreenChange('home');
+                  }}
                 >
                   <IonIcon icon={homeOutline} /> Overview
                 </button>
                 <button
                   className={screen === 'survey' ? 'nav-active' : ''}
-                  onClick={() => activeSurvey ? setScreen('survey') : startSurvey()}
+                  onClick={() => {
+                    setNavOpen(false);
+                    activeSurvey ? setScreen('survey') : startSurvey();
+                  }}
                 >
                   <IonIcon icon={layersOutline} /> Active survey
                 </button>
                 <div className="nav-caption nav-caption-spaced">DATA</div>
                 <button
                   className={screen === 'saved' ? 'nav-active' : ''}
-                  onClick={() => { setSurveys(getSavedSurveys()); requestScreenChange('saved'); }}
+                  onClick={() => {
+                    setNavOpen(false);
+                    setSurveys(getSavedSurveys());
+                    requestScreenChange('saved');
+                  }}
                 >
                   <IonIcon icon={searchOutline} /> Saved surveys
                 </button>
                 <button
                   className={screen === 'analysis' ? 'nav-active' : ''}
-                  onClick={() => requestScreenChange('analysis')}
+                  onClick={() => {
+                    setNavOpen(false);
+                    requestScreenChange('analysis');
+                  }}
                 >
                   <IonIcon icon={analyticsOutline} /> Survey analysis
                 </button>
@@ -456,6 +503,7 @@ export default function App() {
                 <button
                   className={screen === 'layout' ? 'nav-active' : ''}
                   onClick={() => {
+                    setNavOpen(false);
                     setFurnitureTypes(getFurnitureTypes());
                     requestScreenChange('layout');
                   }}
@@ -465,17 +513,26 @@ export default function App() {
                 {import.meta.env.DEV && (
                   <button
                     className={screen === 'catalog' ? 'nav-active' : ''}
-                    onClick={() => requestScreenChange('catalog')}
+                    onClick={() => {
+                      setNavOpen(false);
+                      requestScreenChange('catalog');
+                    }}
                   >
                     <IonIcon icon={gridOutline} /> Furniture / Items
                   </button>
                 )}
               </aside>
             )}
+            {screen !== 'login' && navOpen && (
+              <button
+                type="button"
+                className="nav-backdrop"
+                aria-label="Close workspace navigation"
+                onClick={() => setNavOpen(false)}
+              />
+            )}
             <main
-              className={`main-content ${
-                screen === 'login' ? 'main-login' : ''
-              }`}
+              className={`main-content${screen === 'login' ? ' main-login' : ''}${isMapScreen ? ' main-map-screen' : ''}`}
             >
               {notice && (
                 <button className="notice" onClick={() => setNotice('')}>
@@ -685,16 +742,30 @@ export default function App() {
 
 {screen === 'survey' && (
               <>
-                <div className="page-heading compact">
+                <div className="page-heading compact survey-page-heading">
                   <div>
                     <button className="back-link" onClick={() => requestScreenChange('home')}>
                       <IonIcon icon={arrowBackOutline}/> Back to overview
                     </button>
-                    <div className="eyebrow">FIELD OBSERVATION</div>
-                    <h1>New survey</h1>
+                    <div className="floor-title-row">
+                      <h1>New survey</h1>
+                      <IonSelect
+                        className="floor-select floor-select-title"
+                        value={floorId}
+                        aria-label="Choose floor"
+                        interface="popover"
+                        onIonChange={event => requestFloorChange(Number(event.detail.value))}
+                      >
+                        {floors.map(option => (
+                          <IonSelectOption key={option.id} value={option.id}>
+                            {option.name}
+                          </IonSelectOption>
+                        ))}
+                      </IonSelect>
+                    </div>
                     <p>Choose a floor, then select furniture to record each seat’s observation state.</p>
                   </div>
-                  <div className="heading-actions">
+                  <div className="heading-actions workspace-heading-controls">
                     <IonButton fill="outline" onClick={finishSurvey} disabled={!activeSurvey}>
                       <IonIcon slot="start" icon={saveOutline}/> Save survey
                     </IonButton>
@@ -704,12 +775,6 @@ export default function App() {
                   <section className="map-panel">
                     <div className="map-toolbar">
                       <div><strong>Floor plan</strong><span className="live-tag"><i/> Live survey</span></div>
-                      <IonSelect className="floor-select" value={floorId} aria-label="Choose floor" interface="popover"
-                        onIonChange={event => requestFloorChange(Number(event.detail.value))}>
-                        {floors.map(option => (
-                          <IonSelectOption key={option.id} value={option.id}>{option.name}</IonSelectOption>
-                        ))}
-                      </IonSelect>
                     </div>
                     <FloorMap
                       floorName={floor.name}
@@ -743,7 +808,7 @@ export default function App() {
                       <summary>Need help?</summary>
                       <ul>
                         <li><strong>Record occupancy:</strong> Click a marker, then click seat tiles to toggle occupied or unoccupied. Use the bulk buttons to apply a state to all seats.</li>
-                        <li><strong>Select multiple:</strong> Press and hold, then drag across markers. Use +/− on each item to tally occupants; counts above capacity are flagged.</li>
+                        <li><strong>Select multiple:</strong> Press and hold, then drag across markers. Use +/− on each item to tally occupants; counts above capacity are flagged. Tap blank map space to clear the selection.</li>
                         <li><strong>Select an area:</strong> Click a shaded area to see its name and furniture count.</li>
                         <li><strong>Change floors:</strong> Use the floor selector above the map. Your work stays with its floor while switching.</li>
                         <li><strong>Navigate:</strong> Use the mouse wheel or + / − to zoom. Select Fit, or click blank map space while zoomed in, to show the whole floor.</li>
@@ -827,9 +892,6 @@ export default function App() {
                                     >
                                       −
                                     </button>
-                                    <span className="survey-selection-count">
-                                      {occupiedTotal}/{item.seats.length}
-                                    </span>
                                     <button
                                       type="button"
                                       aria-label={`Increase occupied seats for ${itemName}`}
@@ -851,7 +913,6 @@ export default function App() {
                             <button onClick={() => setSelectedObservation('not-observed')}>Mark all not observed</button>
                           </div>
                         </div>
-                        <button className="clear-selection" onClick={() => updateFurnitureSelection([])}>Clear selection</button>
                       </div>
                     )}
                     {selectedFurniture && (
@@ -873,7 +934,9 @@ export default function App() {
                       <span className={`save-status save-status-${saveStatus}`} role="status">
                         <i className="privacy-dot"/>
                         {saveStatus === 'saving' ? 'Saving' : saveStatus === 'saved' ? 'Saved' : 'Save failed'}
-                        {' · '}{activeSurveySummary?.observed ?? 0} of {activeSurveySummary?.seats ?? 0} seats observed
+                        {selectedFurnitureIds.length <= 1 && (
+                          <> · {activeSurveySummary?.observed ?? 0} of {activeSurveySummary?.seats ?? 0} seats observed</>
+                        )}
                       </span>
                     </div>
                   </aside>
@@ -893,7 +956,7 @@ export default function App() {
                     furnitureTypes={furnitureTypes}
                     floorSelector={
                       <IonSelect
-                        className="floor-select"
+                        className="floor-select floor-select-title"
                         aria-label="Choose layout floor"
                         value={floorId}
                         interface="popover"
@@ -911,7 +974,59 @@ export default function App() {
                         ...current,
                         [layout.floorName]: structuredClone(layout)
                       }));
-                      setNotice('Layout published for future surveys');
+                      const activeSurveyMatches = activeSurvey?.floorName === layout.floorName;
+                      const targetFloor = floors.find(item => item.name === layout.floorName);
+                      const progressMatches = targetFloor
+                        ? surveyProgressByFloor[targetFloor.id]?.survey.floorName === layout.floorName
+                        : false;
+
+                      if (activeSurveyMatches && activeSurvey) {
+                        const updatedSurvey = applyPublishedLayoutToSurvey(
+                          { ...activeSurvey, furniture },
+                          layout
+                        );
+                        setActiveSurvey(updatedSurvey);
+                        setFurniture(updatedSurvey.furniture);
+                        setSelectedFurnitureIds(current =>
+                          current.filter(id => updatedSurvey.furniture.some(item => item.id === id))
+                        );
+                        setSelectedRegion(current =>
+                          current && updatedSurvey.regions?.some(region => region.id === current)
+                            ? current
+                            : undefined
+                        );
+                      }
+
+                      if (targetFloor) {
+                        setSurveyProgressByFloor(current => {
+                          const progress = current[targetFloor.id];
+                          if (!progress || progress.survey.floorName !== layout.floorName) {
+                            return current;
+                          }
+                          const updatedSurvey = applyPublishedLayoutToSurvey(
+                            { ...progress.survey, furniture: progress.furniture },
+                            layout
+                          );
+                          return {
+                            ...current,
+                            [targetFloor.id]: {
+                              survey: updatedSurvey,
+                              furniture: updatedSurvey.furniture
+                            }
+                          };
+                        });
+                      }
+
+                      if (activeSurveyMatches || progressMatches) {
+                        setSurveyHasUnsavedChanges(true);
+                      }
+                      setNotice(
+                        activeSurveyMatches
+                          ? 'Layout published and applied to the active survey'
+                          : progressMatches
+                            ? 'Layout published and applied to saved floor progress'
+                            : 'Layout published for future surveys'
+                      );
                     }}
                   />
                 </Suspense>

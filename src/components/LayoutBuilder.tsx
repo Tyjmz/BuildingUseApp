@@ -15,6 +15,7 @@ import FurnitureGlyph, {
   getFurnitureGlyphBounds,
   getFurnitureLabelColor
 } from './FurnitureGlyph';
+import { createId } from '../services/createId';
 
 import {
   loadEditableLayout,
@@ -48,7 +49,7 @@ type Props = {
 const clone = <T,>(value: T): T => structuredClone(value);
 const clamp = (n: number, min: number, max: number) =>
   Math.max(min, Math.min(max, n));
-const makeId = () => crypto.randomUUID();
+const makeId = createId;
 
 export default function LayoutBuilder({
   floorName,
@@ -95,13 +96,21 @@ export default function LayoutBuilder({
     panning: boolean;
   } | null>(null);
   const selectionHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastTapRef = useRef<{
-    time: number;
-    x: number;
-    y: number;
-    pointerType: string;
+  const touchesRef = useRef(new Map<number, Point>());
+  const pinchRef = useRef<null | {
+    distance: number;
     view: View;
-  } | null>(null);
+    anchor: Point;
+  }>(null);
+  const touchStartSnapshotRef = useRef<null | {
+    doc: LayoutDocument;
+    points: Point[];
+    selectedRegion: string | null;
+    selectedFurnitureIds: string[];
+    undo: LayoutDocument[];
+    redo: LayoutDocument[];
+    notice: string;
+  }>(null);
 
   const dragRef = useRef<null | {
     kind: 'furniture' | 'vertex';
@@ -126,7 +135,9 @@ export default function LayoutBuilder({
     setView(FULL_VIEW);
     setSelectionBox(null);
     selectionGestureRef.current = null;
-    lastTapRef.current = null;
+    touchesRef.current.clear();
+    pinchRef.current = null;
+    touchStartSnapshotRef.current = null;
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
     selectionHoldTimerRef.current = null;
   }, [floorName]);
@@ -210,27 +221,6 @@ export default function LayoutBuilder({
         h
       };
     });
-  }
-
-  function isDoubleTap(e: PointerEvent<SVGSVGElement>): boolean {
-    const previous = lastTapRef.current;
-    const now = performance.now();
-    const isDouble =
-      previous !== null &&
-      e.pointerType === previous.pointerType &&
-      now - previous.time <= 500 &&
-      Math.hypot(e.clientX - previous.x, e.clientY - previous.y) <= 32;
-
-    lastTapRef.current = isDouble
-      ? null
-      : {
-          time: now,
-          x: e.clientX,
-          y: e.clientY,
-          pointerType: e.pointerType,
-          view: { ...view }
-        };
-    return isDouble;
   }
 
   function focusRegion(region: Region, width: number) {
@@ -345,6 +335,130 @@ export default function LayoutBuilder({
     }
 
     closeAreaNameDialog();
+  }
+
+  function handlePointerDownCapture(e: PointerEvent<SVGSVGElement>) {
+    if (e.pointerType !== 'touch') return;
+
+    if (touchesRef.current.size === 0) {
+      touchStartSnapshotRef.current = {
+        doc,
+        points,
+        selectedRegion,
+        selectedFurnitureIds,
+        undo,
+        redo,
+        notice
+      };
+    }
+
+    touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (touchesRef.current.size < 2) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (pinchRef.current) return;
+
+    const snapshot = touchStartSnapshotRef.current;
+    if (snapshot) {
+      setDoc(snapshot.doc);
+      setPoints(snapshot.points);
+      setSelectedRegion(snapshot.selectedRegion);
+      setSelectedFurnitureIds(snapshot.selectedFurnitureIds);
+      setUndo(snapshot.undo);
+      setRedo(snapshot.redo);
+      setNotice(snapshot.notice);
+    }
+
+    if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
+    selectionHoldTimerRef.current = null;
+    selectionGestureRef.current = null;
+    dragRef.current = null;
+    setSelectionBox(null);
+
+    const [a, b] = [...touchesRef.current.values()];
+    const centerX = (a.x + b.x) / 2;
+    const centerY = (a.y + b.y) / 2;
+    pinchRef.current = {
+      distance: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1),
+      view: { ...view },
+      anchor: svgPointInView(centerX, centerY, view)
+    };
+  }
+
+  function handlePointerMoveCapture(e: PointerEvent<SVGSVGElement>) {
+    if (!touchesRef.current.has(e.pointerId)) return;
+
+    touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pinch = pinchRef.current;
+    if (!pinch) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    if (touchesRef.current.size < 2) return;
+
+    const [a, b] = [...touchesRef.current.values()];
+    const bounds = svgRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+
+    const scale = Math.hypot(a.x - b.x, a.y - b.y) / pinch.distance;
+    const w = clamp(pinch.view.w / scale, MIN_VIEW_WIDTH, FULL_VIEW.w);
+    const h = w * FULL_VIEW.h / FULL_VIEW.w;
+    const centerX = (a.x + b.x) / 2;
+    const centerY = (a.y + b.y) / 2;
+
+    setView({
+      x: clamp(
+        pinch.anchor.x - (centerX - bounds.left) * w / bounds.width,
+        0,
+        FULL_VIEW.w - w
+      ),
+      y: clamp(
+        pinch.anchor.y - (centerY - bounds.top) * h / bounds.height,
+        0,
+        FULL_VIEW.h - h
+      ),
+      w,
+      h
+    });
+  }
+
+  function handlePointerUpCapture(e: PointerEvent<SVGSVGElement>) {
+    if (e.pointerType !== 'touch' || !touchesRef.current.has(e.pointerId)) return;
+
+    touchesRef.current.delete(e.pointerId);
+    if (pinchRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (touchesRef.current.size < 2) {
+        pinchRef.current = null;
+        touchStartSnapshotRef.current = null;
+      }
+      return;
+    }
+
+    if (touchesRef.current.size === 0) {
+      touchStartSnapshotRef.current = null;
+    }
+  }
+
+  function handlePointerCancelCapture(e: PointerEvent<SVGSVGElement>) {
+    if (e.pointerType !== 'touch' || !touchesRef.current.has(e.pointerId)) return;
+
+    touchesRef.current.delete(e.pointerId);
+    if (pinchRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      pinchRef.current = null;
+      touchStartSnapshotRef.current = null;
+      return;
+    }
+
+    if (touchesRef.current.size === 0) {
+      touchStartSnapshotRef.current = null;
+    }
   }
 
   function addFurniture(p: Point) {
@@ -511,7 +625,6 @@ export default function LayoutBuilder({
         if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
         selectionHoldTimerRef.current = null;
         setSelectionBox(null);
-        lastTapRef.current = null;
 
         const bounds = svgRef.current?.getBoundingClientRect();
         if (bounds) {
@@ -541,7 +654,6 @@ export default function LayoutBuilder({
         if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
         selectionHoldTimerRef.current = null;
         setSelectionBox(null);
-        lastTapRef.current = null;
       }
     }
 
@@ -601,7 +713,6 @@ export default function LayoutBuilder({
       setSelectionBox(null);
 
       if (selectionGesture.active) {
-        lastTapRef.current = null;
         const end = svgPoint(e.clientX, e.clientY);
         const x1 = Math.min(end.x, selectionGesture.start.x);
         const x2 = Math.max(end.x, selectionGesture.start.x);
@@ -625,28 +736,6 @@ export default function LayoutBuilder({
       }
 
       if (selectionGesture.panning) {
-        lastTapRef.current = null;
-        dragRef.current = null;
-        return;
-      }
-
-      const previousTap = lastTapRef.current;
-      if (isDoubleTap(e)) {
-        if (selectionGesture.initialFurnitureId) {
-          setSelectedFurnitureIds([selectionGesture.initialFurnitureId]);
-          setSelectedRegion(null);
-        } else if (selectionGesture.initialRegionId) {
-          setSelectedFurnitureIds([]);
-          setSelectedRegion(selectionGesture.initialRegionId);
-        }
-        const sourceView = previousTap?.view;
-        zoom(
-          1.3,
-          sourceView
-            ? svgPointInView(e.clientX, e.clientY, sourceView)
-            : svgPoint(e.clientX, e.clientY),
-          sourceView
-        );
         dragRef.current = null;
         return;
       }
@@ -703,7 +792,6 @@ export default function LayoutBuilder({
   function cancelPointer(e: PointerEvent<SVGSVGElement>) {
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
     selectionHoldTimerRef.current = null;
-    lastTapRef.current = null;
 
     if (selectionGestureRef.current?.pointerId === e.pointerId) {
       selectionGestureRef.current = null;
@@ -830,10 +918,13 @@ export default function LayoutBuilder({
             ← Back to overview
           </button>
           <div className="eyebrow">SPACE PLANNING</div>
-          <h1>Layout Builder</h1>
+          <div className="floor-title-row">
+            <h1>Layout Builder</h1>
+            {floorSelector}
+          </div>
           <p>Draw areas, arrange furniture, and publish a default floor layout.</p>
         </div>
-        <div className="heading-actions">
+        <div className="heading-actions stage2-heading-controls">
           <IonButton fill="outline" onClick={saveDraft}>
             <IonIcon slot="start" icon={saveOutline} /> Save draft
           </IonButton>
@@ -848,7 +939,6 @@ export default function LayoutBuilder({
               <strong>Floor plan</strong>
               <span className="live-tag"><i /> Layout editor</span>
             </div>
-            {floorSelector}
           </div>
 
           <div className="stage2-toolbar">
@@ -859,7 +949,6 @@ export default function LayoutBuilder({
                 aria-pressed={mode === m}
                 onClick={() => {
                   setMode(m);
-                  lastTapRef.current = null;
                   setPoints([]);
                 }}
               >
@@ -880,6 +969,10 @@ export default function LayoutBuilder({
           <svg
             ref={svgRef}
             viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+            onPointerDownCapture={handlePointerDownCapture}
+            onPointerMoveCapture={handlePointerMoveCapture}
+            onPointerUpCapture={handlePointerUpCapture}
+            onPointerCancelCapture={handlePointerCancelCapture}
             onPointerDown={handleSurfacePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={endDrag}

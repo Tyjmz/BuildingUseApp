@@ -35,6 +35,48 @@ export type Survey = {
   layoutVersion?: number;
   regions?: Region[];
 };
+
+export function applyPublishedLayoutToSurvey(
+  survey: Survey,
+  layout: {
+    id: string;
+    version: number;
+    regions: Region[];
+    furniture: FurnitureItem[];
+  }
+): Survey {
+  const existingFurniture = new Map(
+    survey.furniture.map(item => [item.id, item])
+  );
+  const furniture = layout.furniture.map(item => {
+    const existing = existingFurniture.get(item.id);
+    if (!existing) return structuredClone(item);
+
+    return {
+      ...structuredClone(item),
+      seats: item.seats.map((seat, index) =>
+        structuredClone(existing.seats[index] ?? seat)
+      ),
+      roomOccupants: existing.roomOccupants ?? item.roomOccupants,
+      whiteboard: structuredClone(existing.whiteboard ?? item.whiteboard)
+    };
+  });
+  const furnitureIds = new Set(furniture.map(item => item.id));
+  const extraOccupantsByFurniture = Object.fromEntries(
+    Object.entries(survey.extraOccupantsByFurniture ?? {})
+      .filter(([id]) => furnitureIds.has(id))
+  );
+
+  return {
+    ...survey,
+    layoutId: layout.id,
+    layoutVersion: layout.version,
+    regions: structuredClone(layout.regions),
+    furniture,
+    extraOccupantsByFurniture
+  };
+}
+
 export type FurnitureType = {
   ftype: number;
   name: string;

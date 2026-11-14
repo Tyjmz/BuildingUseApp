@@ -266,12 +266,12 @@
   font-size: 10px;
 }
 
-.selection-toolbar button,
-.clear-selection {
+.selection-toolbar button {
   border: 0;
   background: transparent;
   color: #176b5e;
-  font-size: 10px;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -287,37 +287,33 @@
 .batch-group > strong {
   display: block;
   margin-bottom: 8px;
-  color: #52625b;
-  font-size: 10px;
+  color: #405b51;
+  font-size: 12px;
 }
 
 .batch-buttons {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 
 .batch-buttons button {
   min-width: 0;
-  border: 1px solid #dce8e1;
-  border-radius: 5px;
-  padding: 5px 7px;
-  background: #fff;
-  color: #357765;
-  font-size: 9px;
-  line-height: 1.2;
+  min-height: 44px;
+  border: 1px solid #8bb9a8;
+  border-radius: 7px;
+  padding: 7px 8px;
+  background: #e4eee8;
+  color: #174c40;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
   cursor: pointer;
 }
 
 .batch-buttons button:hover,
-.selection-toolbar button:hover,
-.clear-selection:hover {
-  background: #edf6f1;
-}
-
-.clear-selection {
-  margin-top: 12px;
-  padding: 4px 0;
+.selection-toolbar button:hover {
+  background: #d7e8df;
 }
 
 .region-card {
@@ -354,8 +350,8 @@
   margin-bottom: 4px;
 }
 .survey-selected-furniture > strong {
-  color: #52625b;
-  font-size: 10px;
+  color: #405b51;
+  font-size: 11px;
 }
 .survey-selection-list {
   display: grid;
@@ -367,7 +363,7 @@
 }
 .survey-selection-row {
   min-width: 0;
-  min-height: 40px;
+  min-height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -392,7 +388,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font: inherit;
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
 }
 .survey-selection-name:hover,
@@ -403,49 +399,43 @@
 .survey-selection-seats {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   flex: 0 0 auto;
-  padding: 2px 4px;
+  padding: 0;
   border-radius: 999px;
-  background: #eaf4ef;
-  color: #40514b;
-  font-size: 10px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 .survey-selection-seats.is-over-capacity {
   background: #fff0eb;
   color: #a83226;
 }
-.survey-selection-count {
-  min-width: 24px;
-  text-align: center;
-}
 .survey-over-capacity {
   min-width: 0;
   color: #b9382a;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   text-align: left;
   white-space: nowrap;
 }
 
 .survey-selection-seats button {
-  width: 20px;
-  height: 20px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border: 1px solid #d5e5dc;
+  border: 1px solid #176b5e;
   border-radius: 50%;
-  background: #fff;
-  color: #357765;
+  background: #176b5e;
+  color: #fff;
   font: inherit;
-  font-size: 13px;
+  font-size: 19px;
+  font-weight: 700;
   line-height: 1;
   cursor: pointer;
 }
 
 .survey-selection-seats button:disabled {
-  opacity: 0.45;
+  border-color: #b8c8c0;
+  background: #e8eeeb;
+  color: #64746d;
   cursor: not-allowed;
 }
 

@@ -1,12 +1,47 @@
+:root {
+  --app-header-height: 70px;
+}
+
 /* Header */
 .app-header {
   box-shadow: 0 1px 0 var(--line);
+  z-index: 30;
+}
+
+.app-header-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.nav-menu-toggle {
+  display: none;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #176b5e;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.nav-menu-toggle:focus-visible {
+  outline: 2px solid #176b5e;
+  outline-offset: 2px;
 }
 
 .brand {
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 13px;
+  min-width: 0;
   color: #173d37;
   font-weight: var(--font-weight-extrabold);
   font-family: var(--font-heading);
@@ -134,6 +169,10 @@
   font-size: 11px;
   line-height: 1.6;
   margin: 6px 0 0;
+}
+
+.nav-backdrop {
+  display: none;
 }
 
 /* Content shell */
