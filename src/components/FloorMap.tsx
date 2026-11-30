@@ -728,17 +728,6 @@ export default function FloorMap(props: Props) {
         )}
       </div>
 
-      <div className="map-caption">
-        <span>
-          <i className="legend-region" />
-          Survey area
-        </span>
-
-        <span>
-          <i className="legend-furniture" />
-          Furniture
-        </span>
-      </div>
     </div>
   );
 }

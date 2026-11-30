@@ -18,7 +18,7 @@ import {
   adjustSurveyItemOccupancy,
   getSeatObservation,
   setSeatObservation,
-  toggleSeatObservation
+  toggleSeatObservationRange
 } from './services/seatObservation';
 import type { SeatObservation } from './services/seatObservation';
 import { clearSurveyDraft, getSurveyDraft, saveSurveyDraft } from './services/surveyDraftStore';
@@ -807,7 +807,7 @@ export default function App() {
                     <details className="survey-help">
                       <summary>Need help?</summary>
                       <ul>
-                        <li><strong>Record occupancy:</strong> Click a marker, then click seat tiles to toggle occupied or unoccupied. Use the bulk buttons to apply a state to all seats.</li>
+                        <li><strong>Record occupancy:</strong> Click a marker, then click a seat to toggle occupancy through that seat. Use the bulk buttons to apply a state to all seats.</li>
                         <li><strong>Select multiple:</strong> Press and hold, then drag across markers. Use +/− on each item to tally occupants; counts above capacity are flagged. Tap blank map space to clear the selection.</li>
                         <li><strong>Select an area:</strong> Click a shaded area to see its name and furniture count.</li>
                         <li><strong>Change floors:</strong> Use the floor selector above the map. Your work stays with its floor while switching.</li>
@@ -830,7 +830,7 @@ export default function App() {
                         <p>{selectedFurnitureIds.length > 1
                         ? 'Use +/− on each item to record occupied seats; counts above capacity are flagged.'
                         : selectedFurniture
-                          ? 'Click a seat to toggle occupied or unoccupied. Use the buttons below Seats for bulk changes.'
+                          ? 'Click a seat to toggle occupancy through that seat. Use the buttons below Seats for bulk changes.'
                           : selectedRegion
                             ? `${regions.find(region => region.id === selectedRegion)?.room ?? ''} · Select furniture to record occupancy.`
                             : null}</p>
@@ -908,9 +908,9 @@ export default function App() {
                         <div className="batch-group">
                           <strong>Seat observations</strong>
                           <div className="batch-buttons">
-                            <button onClick={() => setSelectedObservation('occupied')}>Mark all occupied</button>
-                            <button onClick={() => setSelectedObservation('unoccupied')}>Mark all unoccupied</button>
-                            <button onClick={() => setSelectedObservation('not-observed')}>Mark all not observed</button>
+                            <button onClick={() => setSelectedObservation('occupied')}>Occupied</button>
+                            <button onClick={() => setSelectedObservation('unoccupied')}>Unoccupied</button>
+                            <button onClick={() => setSelectedObservation('not-observed')}>Clear</button>
                           </div>
                         </div>
                       </div>
@@ -1213,9 +1213,9 @@ function FurnitureEditor({
             </div>
           </div>
           <div className="seat-quick-actions">
-                <button type="button" onClick={() => onUpdate(current => ({ ...current, seats: current.seats.map(seat => setSeatObservation(seat, 'occupied')) }))}>Mark all occupied</button>
-                <button type="button" onClick={() => onUpdate(current => ({ ...current, seats: current.seats.map(seat => setSeatObservation(seat, 'unoccupied')) }))}>Mark all unoccupied</button>
-                <button type="button" onClick={() => onUpdate(current => ({ ...current, seats: current.seats.map(seat => setSeatObservation(seat, 'not-observed')) }))}>Mark all not observed</button>
+                <button type="button" onClick={() => onUpdate(current => ({ ...current, seats: current.seats.map(seat => setSeatObservation(seat, 'occupied')) }))}>Occupied</button>
+                <button type="button" onClick={() => onUpdate(current => ({ ...current, seats: current.seats.map(seat => setSeatObservation(seat, 'unoccupied')) }))}>Unoccupied</button>
+                <button type="button" onClick={() => onUpdate(current => ({ ...current, seats: current.seats.map(seat => setSeatObservation(seat, 'not-observed')) }))}>Clear</button>
           </div>
           <div className="seat-visual-grid" aria-label="Seats at selected furniture">
                 {item.seats.map((seat, index) => {
@@ -1228,14 +1228,10 @@ function FurnitureEditor({
                       <button
                         type="button"
                         className="seat-tile-toggle"
-                        aria-label={`Seat ${index + 1}, ${observation}. Toggle occupancy.`}
+                        aria-label={`Seat ${index + 1}, ${observation}. Toggle occupancy through this seat.`}
                         onClick={() => onUpdate(current => ({
                           ...current,
-                          seats: current.seats.map((currentSeat, seatIndex) =>
-                            seatIndex === index
-                              ? toggleSeatObservation(currentSeat)
-                              : currentSeat
-                          )
+                          seats: toggleSeatObservationRange(current.seats, index)
                         }))}
                       >
                         <span className="seat-tile-icon" aria-hidden="true">▣</span>
@@ -1251,7 +1247,7 @@ function FurnitureEditor({
         <IonIcon icon={chairIcon} />
         <span>
           {type?.name ?? 'Furniture'}
-          <small>Click a seat to toggle occupied or unoccupied</small>
+          <small>Click a seat to toggle occupancy through that seat</small>
         </span>
       </div>
     </div>

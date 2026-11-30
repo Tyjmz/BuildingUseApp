@@ -185,19 +185,6 @@
   fill: #fff;
   font: 700 20px "DM Sans";
 }
-.map-caption {
-  position: absolute;
-  bottom: 10px;
-  left: 12px;
-  border-radius: 6px;
-  background: #ffffffde;
-  padding: 6px 9px;
-  display: flex;
-  gap: 12px;
-  color: #65736d;
-  font-size: 8px;
-}
-.map-caption span,
 .map-foot span {
   display: flex;
   align-items: center;
