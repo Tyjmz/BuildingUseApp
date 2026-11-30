@@ -32,6 +32,18 @@ export function toggleSeatObservation<T extends SeatLike>(seat: T): T {
   );
 }
 
+export function toggleSeatObservationRange<T extends SeatLike>(
+  seats: T[],
+  throughIndex: number
+): T[] {
+  const observation =
+    getSeatObservation(seats[throughIndex]) === 'occupied' ? 'unoccupied' : 'occupied';
+
+  return seats.map((seat, index) =>
+    index <= throughIndex ? setSeatObservation(seat, observation) : seat
+  );
+}
+
 export function adjustSurveyItemOccupancy<T extends SeatLike>(
   seats: T[],
   extraOccupants: number,

@@ -10,7 +10,8 @@ import {
   countSeatObservations,
   getSeatObservation,
   setSeatObservation,
-  toggleSeatObservation
+  toggleSeatObservation,
+  toggleSeatObservationRange
 } from '../src/services/seatObservation.ts';
 import { summarizeSurvey } from '../src/services/spaceUseService.ts';
 
@@ -23,6 +24,29 @@ test('seat toggle marks available seats occupied and occupied seats unoccupied',
   assert.equal(getSeatObservation(toggleSeatObservation(
     setSeatObservation(seat, 'not-observed')
   )), 'occupied');
+});
+
+test('seat selection toggles occupancy for all seats through the selected seat', () => {
+  const seats = Array.from({ length: 4 }, () => ({
+    occupied: false,
+    observation: 'not-observed',
+    activity: []
+  }));
+
+  const occupiedThroughSeatThree = toggleSeatObservationRange(seats, 2);
+  assert.deepEqual(
+    occupiedThroughSeatThree.map(getSeatObservation),
+    ['occupied', 'occupied', 'occupied', 'not-observed']
+  );
+
+  const unoccupiedThroughSeatThree = toggleSeatObservationRange(
+    occupiedThroughSeatThree,
+    2
+  );
+  assert.deepEqual(
+    unoccupiedThroughSeatThree.map(getSeatObservation),
+    ['unoccupied', 'unoccupied', 'unoccupied', 'not-observed']
+  );
 });
 
 test('occupied-seat controls preserve capacity and track survey-only over-capacity occupants', () => {
