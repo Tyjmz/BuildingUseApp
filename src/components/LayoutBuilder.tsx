@@ -37,7 +37,11 @@ const MIN_VIEW_WIDTH = 110;
 const CLOSE_AREA_TOLERANCE_PX = 14;
 
 type Props = {
+  buildingId: string;
+  buildingName: string;
+  floorStableId: string;
   floorName: string;
+  floorPlanSrc?: string;
   initialRegions: Region[];
   initialFurniture: FurnitureItem[];
   furnitureTypes: FurnitureType[];
@@ -52,7 +56,11 @@ const clamp = (n: number, min: number, max: number) =>
 const makeId = createId;
 
 export default function LayoutBuilder({
+  buildingId,
+  buildingName,
+  floorStableId,
   floorName,
+  floorPlanSrc,
   initialRegions,
   initialFurniture,
   furnitureTypes,
@@ -61,7 +69,11 @@ export default function LayoutBuilder({
   onPublished
 }: Props) {
   const [doc, setDoc] = useState<LayoutDocument>(() =>
-    loadEditableLayout(floorName, initialRegions, initialFurniture)
+    loadEditableLayout(floorName, initialRegions, initialFurniture, {
+      buildingId,
+      buildingName,
+      floorStableId
+    })
   );
 
   const [mode, setMode] = useState<Mode>('select');
@@ -123,7 +135,11 @@ export default function LayoutBuilder({
   }>(null);
 
   useEffect(() => {
-    setDoc(loadEditableLayout(floorName, initialRegions, initialFurniture));
+    setDoc(loadEditableLayout(floorName, initialRegions, initialFurniture, {
+      buildingId,
+      buildingName,
+      floorStableId
+    }));
     setUndo([]);
     setRedo([]);
     setPoints([]);
@@ -140,7 +156,7 @@ export default function LayoutBuilder({
     touchStartSnapshotRef.current = null;
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
     selectionHoldTimerRef.current = null;
-  }, [floorName]);
+  }, [buildingId, buildingName, floorName, floorStableId]);
 
   useEffect(() => {
     const dialog = areaNameDialogRef.current;
@@ -917,7 +933,7 @@ export default function LayoutBuilder({
           <button className="back-link" type="button" onClick={onBack}>
             ← Back to overview
           </button>
-          <div className="eyebrow">SPACE PLANNING</div>
+          <div className="eyebrow">SPACE PLANNING · {buildingName}</div>
           <div className="floor-title-row">
             <h1>Layout Builder</h1>
             {floorSelector}
@@ -979,13 +995,17 @@ export default function LayoutBuilder({
             onPointerCancel={cancelPointer}
             onPointerLeave={() => setHoveredFurnitureId(null)}
           >
-            <image
-              href={`/assets/floorplans/libraryfloor${floorName.replace('Floor ', '')}.svg`}
-              width="550"
-              height="360"
-              preserveAspectRatio="none"
-              pointerEvents="none"
-            />
+            {floorPlanSrc && (
+              <image
+                href={floorPlanSrc}
+                x="0"
+                y="0"
+                width="550"
+                height="360"
+                preserveAspectRatio="xMidYMid meet"
+                pointerEvents="none"
+              />
+            )}
 
             {doc.regions.map(region => (
               <polygon

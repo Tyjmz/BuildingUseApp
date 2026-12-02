@@ -3,7 +3,7 @@ import type { Survey } from './spaceUseService';
 export type SurveyDraft = {
   schemaVersion: 1;
   survey: Survey;
-  surveyProgressByFloor: Record<number, Survey>;
+  surveyProgressByFloor: Record<string, Survey>;
   updatedAt: string;
 };
 
@@ -17,7 +17,7 @@ function isSurvey(value: unknown): value is Survey {
   return typeof survey.id === 'string' &&
     typeof survey.surveyor === 'string' &&
     typeof survey.createdAt === 'string' &&
-    typeof survey.floorId === 'number' &&
+    (typeof survey.floorId === 'number' || typeof survey.floorId === 'string') &&
     typeof survey.floorName === 'string' &&
     (!survey.regions || Array.isArray(survey.regions)) &&
     (!survey.extraOccupantsByFurniture ||

@@ -7,12 +7,23 @@ import {
 import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, peopleOutline, saveOutline, searchOutline } from 'ionicons/icons';
 import { IonIcon } from '@ionic/react';
 import FloorMap from './components/FloorMap';
+import BuildingManager from './components/BuildingManager';
+import {
+  addBuildingFloor,
+  createBuilding,
+  deleteBuilding as deleteBuildingRecord,
+  deleteBuildingFloor,
+  DEFAULT_BUILDING_ID,
+  getBuildingFloors,
+  getBuildings,
+  resolveFloorPlan
+} from './services/buildingStore';
 import { loadPublishedLayout } from './services/layoutStore';
 import type { LayoutDocument } from './services/layoutStore';
 import { regionContainsFurniture } from './services/mapGeometry';
 import {
-  applyPublishedLayoutToSurvey, createSurvey, downloadSurvey, FurnitureItem, getFloors, getFurnitureTypes, getInitialFurniture,
-  getActiveFloorLayout, getRegions, getSavedLayouts, getSavedSurveys, importSurveys, saveSurvey, summarizeSurvey, Survey,
+  applyPublishedLayoutToSurvey, createSurvey, downloadSurvey, FurnitureItem, Floor, getFurnitureTypes, getInitialFurniture,
+  getActiveFloorLayout, getRegions, getSavedFloorFurniture, getSavedSurveys, importSurveys, saveSurvey, summarizeSurvey, Survey,
 } from './services/spaceUseService';
 import {
   adjustSurveyItemOccupancy,
@@ -28,11 +39,35 @@ const LayoutBuilder = lazy(() => import('./components/LayoutBuilder'));
 const SurveyAnalytics = lazy(() => import('./components/SurveyAnalytics'));
 const FurnitureItems = lazy(() => import('./components/FurnitureItems'));
 
-type Screen = 'login' | 'home' | 'survey' | 'saved' | 'analysis' | 'layout' | 'catalog';
+type Screen = 'login' | 'home' | 'survey' | 'saved' | 'analysis' | 'layout' | 'catalog' | 'buildings';
+
+const floorProgressKey = (floor: Pick<Floor, 'buildingId' | 'stableId'>) =>
+  `${floor.buildingId}:${floor.stableId}`;
+
+function surveyBuildingId(survey: Survey): string {
+  return survey.buildingId ??
+    (typeof survey.floorId === 'number' ? DEFAULT_BUILDING_ID : '');
+}
+
+function surveyFloorStableId(survey: Survey): string | undefined {
+  return survey.floorStableId ??
+    (typeof survey.floorId === 'number' ? `library-floor-${survey.floorId}` : undefined);
+}
 
 /** Provides the application shell and coordinates screen-level state without embedding data rules. */
 export default function App() {
-  const floors = useMemo(() => getFloors(), []);
+  const [buildings, setBuildings] = useState(getBuildings);
+  const [selectedBuildingId, setSelectedBuildingId] = useState(() => {
+    const saved = localStorage.getItem('spaceuse.selectedBuilding');
+    const activeBuildings = getBuildings();
+    return activeBuildings.some(building => building.id === saved)
+      ? saved as string
+      : activeBuildings[0]?.id ?? '';
+  });
+  const floors = useMemo(
+    () => getBuildingFloors(selectedBuildingId),
+    [selectedBuildingId, buildings]
+  );
   const [furnitureTypes, setFurnitureTypes] = useState(getFurnitureTypes);
   const [recoveredDraft, setRecoveredDraft] = useState<SurveyDraft | null>(() => getSurveyDraft());
   const [screen, setScreen] = useState<Screen>('login');
@@ -41,14 +76,18 @@ export default function App() {
   const [firstName, setFirstName] = useState(() => recoveredDraft?.survey.surveyor.trim().split(/\s+/)[0] ?? '');
   const [lastName, setLastName] = useState(() => recoveredDraft?.survey.surveyor.trim().split(/\s+/).slice(1).join(' ') ?? '');
   const [surveys, setSurveys] = useState(getSavedSurveys());
-  const [floorId, setFloorId] = useState(1);
+  const [floorStableId, setFloorStableId] = useState(
+    () => getBuildingFloors(selectedBuildingId)[0]?.stableId ?? ''
+  );
+  const [floorPlanSrc, setFloorPlanSrc] = useState('');
+  const [floorPlanError, setFloorPlanError] = useState('');
   const [publishedLayouts, setPublishedLayouts] = useState<Record<string, LayoutDocument>>({});
   const [activeSurvey, setActiveSurvey] = useState<Survey | null>(null);
   const [furniture, setFurniture] = useState<FurnitureItem[]>([]);
   const [selectedFurnitureIds, setSelectedFurnitureIds] = useState<string[]>([]);
   const [selectedRegion, setSelectedRegion] = useState<string>();
   const [surveyProgressByFloor, setSurveyProgressByFloor] = useState<
-    Record<number, { survey: Survey; furniture: FurnitureItem[] }>
+    Record<string, { survey: Survey; furniture: FurnitureItem[] }>
   >({});
   const [surveyHasUnsavedChanges, setSurveyHasUnsavedChanges] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'saving' | 'saved' | 'failed'>('saved');
@@ -71,7 +110,29 @@ export default function App() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [navOpen]);
 
-  const floor = floors.find((candidate) => candidate.id === floorId) ?? floors[0];
+  const selectedBuilding = buildings.find(item => item.id === selectedBuildingId) ?? {
+    id: buildings[0]?.id ?? '',
+    name: buildings[0]?.name ?? 'No active building'
+  };
+  const floor = floors.find(candidate => candidate.stableId === floorStableId) ?? floors[0];
+  useEffect(() => {
+    let active = true;
+    let resolvedUrl = '';
+    setFloorPlanSrc('');
+    setFloorPlanError('');
+    if (!floor) return;
+    resolveFloorPlan(floor).then(url => {
+      resolvedUrl = url;
+      if (active) setFloorPlanSrc(url);
+      else if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+    }).catch(error => {
+      if (active) setFloorPlanError(error instanceof Error ? error.message : 'Could not load this floor plan.');
+    });
+    return () => {
+      active = false;
+      if (resolvedUrl.startsWith('blob:')) URL.revokeObjectURL(resolvedUrl);
+    };
+  }, [floor?.stableId]);
   const draftToSave = useMemo<SurveyDraftInput | null>(() => {
     if (!activeSurvey) return null;
     return {
@@ -94,11 +155,21 @@ export default function App() {
   }).toUpperCase();
   const regions = useMemo(() => {
     const snapshot = activeSurvey as (Survey & { regions?: ReturnType<typeof getRegions> }) | null;
-    if (screen === 'survey' && snapshot?.floorName === floor.name && snapshot.regions) return snapshot.regions;
-    return publishedLayouts[floor.name]?.regions
-      ?? loadPublishedLayout(floor.name)?.regions
-      ?? getRegions(floor.name);
-  }, [floor.name, screen, activeSurvey, publishedLayouts]);
+    if (!floor) return [];
+    const snapshotMatches = snapshot?.floorStableId
+      ? snapshot.buildingId === floor.buildingId && snapshot.floorStableId === floor.stableId
+      : floor.isBuiltIn && snapshot?.floorName === floor.name;
+    if (screen === 'survey' && snapshotMatches && snapshot?.regions) return snapshot.regions;
+    const identity = {
+      buildingId: floor.buildingId,
+      buildingName: floor.buildingName,
+      floorStableId: floor.stableId
+    };
+    const layoutKey = floorProgressKey(floor);
+    return publishedLayouts[layoutKey]?.regions
+      ?? loadPublishedLayout(floor.name, identity)?.regions
+      ?? (floor.isBuiltIn ? getRegions(floor.name) : []);
+  }, [floor, screen, activeSurvey, publishedLayouts]);
   const selectedFurnitureItems = furniture.filter((item) => selectedFurnitureIds.includes(item.id));
   const selectedFurniture = selectedFurnitureItems.length === 1 ? selectedFurnitureItems[0] : null;
   const activeSurveySummary = activeSurvey
@@ -163,8 +234,14 @@ export default function App() {
     setScreen('home');
   }
 
-  function createFloorSurvey(targetFloor: typeof floors[number]): Survey {
-    const published = publishedLayouts[targetFloor.name];
+  function createFloorSurvey(targetFloor: Floor): Survey {
+    const identity = {
+      buildingId: targetFloor.buildingId,
+      buildingName: targetFloor.buildingName,
+      floorStableId: targetFloor.stableId
+    };
+    const published = publishedLayouts[floorProgressKey(targetFloor)]
+      ?? loadPublishedLayout(targetFloor.name, identity);
     const layout = published
       ? {
           layoutId: published.id,
@@ -172,7 +249,7 @@ export default function App() {
           regions: published.regions,
           furniture: published.furniture
         }
-      : getActiveFloorLayout(targetFloor.name);
+      : getActiveFloorLayout(targetFloor);
     return {
       ...createSurvey(surveyor, targetFloor, layout.furniture),
       layoutId: layout.layoutId,
@@ -189,6 +266,10 @@ export default function App() {
     }
     if (recoveredDraft) {
       setNotice('Resume or discard the previous survey before starting a new one');
+      return;
+    }
+    if (!floor) {
+      setNotice('Add a floor plan to this building before starting a survey.');
       return;
     }
     const survey = createFloorSurvey(floor);
@@ -246,12 +327,24 @@ export default function App() {
     }
     const resumed = structuredClone(draft.survey);
     setSurveyor(resumed.surveyor);
-    setFloorId(resumed.floorId);
+    const resumedBuildingId = resumed.buildingId ?? DEFAULT_BUILDING_ID;
+    if (buildings.some(item => item.id === resumedBuildingId)) {
+      setSelectedBuildingId(resumedBuildingId);
+    }
+    setFloorStableId(
+      resumed.floorStableId ??
+      (typeof resumed.floorId === 'number' ? `library-floor-${resumed.floorId}` : resumed.floorId)
+    );
     setActiveSurvey(resumed);
     setFurniture(structuredClone(resumed.furniture));
     setSurveyProgressByFloor(Object.fromEntries(
-      Object.entries(draft.surveyProgressByFloor).map(([id, survey]) => [
-        Number(id),
+      Object.entries(draft.surveyProgressByFloor).map(([, survey]) => [
+        survey.floorStableId || typeof survey.floorId === 'number'
+          ? floorProgressKey({
+              buildingId: survey.buildingId ?? DEFAULT_BUILDING_ID,
+              stableId: survey.floorStableId ?? `library-floor-${survey.floorId}`
+            })
+          : `legacy:${survey.floorId}`,
         { survey, furniture: structuredClone(survey.furniture) }
       ])
     ));
@@ -275,17 +368,19 @@ export default function App() {
     }
   }
 
-  function switchFloor(nextFloorId: number) {
-    const nextFloor = floors.find(item => item.id === nextFloorId) ?? floors[0];
+  function switchFloor(nextFloorStableId: string) {
+    const nextFloor = floors.find(item => item.stableId === nextFloorStableId);
+    if (!nextFloor) return;
     if (screen === 'survey' && activeSurvey) {
+      const currentKey = floor ? floorProgressKey(floor) : `legacy:${activeSurvey.floorId}`;
       setSurveyProgressByFloor(current => ({
         ...current,
-        [floorId]: {
+        [currentKey]: {
           survey: activeSurvey,
           furniture: structuredClone(furniture)
         }
       }));
-      const savedProgress = surveyProgressByFloor[nextFloor.id];
+      const savedProgress = surveyProgressByFloor[floorProgressKey(nextFloor)];
       if (savedProgress) {
         setActiveSurvey(savedProgress.survey);
         setFurniture(structuredClone(savedProgress.furniture));
@@ -297,12 +392,81 @@ export default function App() {
       updateFurnitureSelection([]);
       setSelectedRegion(undefined);
     }
-    setFloorId(nextFloor.id);
+    setFloorStableId(nextFloor.stableId);
   }
 
-  function requestFloorChange(nextFloorId: number) {
-    if (nextFloorId === floorId) return;
-    switchFloor(nextFloorId);
+  function requestFloorChange(nextFloorStableId: string) {
+    if (nextFloorStableId === floorStableId) return;
+    switchFloor(nextFloorStableId);
+  }
+
+  function selectBuilding(buildingId: string) {
+    if (activeSurvey && buildingId !== (activeSurvey.buildingId ?? DEFAULT_BUILDING_ID)) {
+      setNotice('Finish or save the active survey before switching buildings.');
+      return;
+    }
+    const availableBuildings = getBuildings();
+    if (!availableBuildings.some(item => item.id === buildingId)) return;
+    setBuildings(availableBuildings);
+    setSelectedBuildingId(buildingId);
+    const nextFloors = getBuildingFloors(buildingId);
+    setFloorStableId(nextFloors[0]?.stableId ?? '');
+    try {
+      localStorage.setItem('spaceuse.selectedBuilding', buildingId);
+    } catch {
+      setNotice('The selected building could not be saved in this browser.');
+    }
+  }
+
+  function unfinishedSurveyReferences(buildingId: string, floorStableId?: string): boolean {
+    const records = [
+      activeSurvey,
+      ...Object.values(surveyProgressByFloor).map(progress => progress.survey),
+      recoveredDraft?.survey,
+      ...Object.values(recoveredDraft?.surveyProgressByFloor ?? {})
+    ].filter((survey): survey is Survey => Boolean(survey));
+    return records.some(survey =>
+      surveyBuildingId(survey) === buildingId &&
+      (!floorStableId || surveyFloorStableId(survey) === floorStableId)
+    );
+  }
+
+  async function handleDeleteBuilding(buildingId: string): Promise<void> {
+    if (unfinishedSurveyReferences(buildingId)) {
+      throw new Error('Save or discard the unfinished survey before deleting this building.');
+    }
+    const name = buildings.find(item => item.id === buildingId)?.name ?? 'Building';
+    await deleteBuildingRecord(buildingId);
+    const active = getBuildings();
+    setBuildings(active);
+    if (selectedBuildingId === buildingId) {
+      const nextBuilding = active[0];
+      const nextBuildingId = nextBuilding?.id ?? '';
+      setSelectedBuildingId(nextBuildingId);
+      setFloorStableId(nextBuildingId ? getBuildingFloors(nextBuildingId)[0]?.stableId ?? '' : '');
+      try {
+        if (nextBuildingId) localStorage.setItem('spaceuse.selectedBuilding', nextBuildingId);
+        else localStorage.removeItem('spaceuse.selectedBuilding');
+      } catch {
+        setNotice(`${name} was deleted, but the selected building preference could not be updated.`);
+        return;
+      }
+    }
+    setNotice(`${name} deleted. Saved survey records and snapshots are retained.`);
+  }
+
+  async function handleDeleteFloor(deletedFloorStableId: string): Promise<void> {
+    if (unfinishedSurveyReferences(selectedBuildingId, deletedFloorStableId)) {
+      throw new Error('Save or discard the unfinished survey for this floor before deleting it.');
+    }
+    const name = floors.find(item => item.stableId === deletedFloorStableId)?.name ?? 'Floor';
+    await deleteBuildingFloor(selectedBuildingId, deletedFloorStableId);
+    setBuildings(getBuildings());
+    const remainingFloors = getBuildingFloors(selectedBuildingId);
+    if (floorStableId === deletedFloorStableId) {
+      setFloorStableId(remainingFloors[0]?.stableId ?? '');
+    }
+    setNotice(`${name} deleted. Saved survey records and snapshots are retained.`);
   }
 
   function requestScreenChange(nextScreen: Screen) {
@@ -521,6 +685,15 @@ export default function App() {
                     <IonIcon icon={gridOutline} /> Furniture / Items
                   </button>
                 )}
+                <button
+                  className={screen === 'buildings' ? 'nav-active' : ''}
+                  onClick={() => {
+                    setNavOpen(false);
+                    requestScreenChange('buildings');
+                  }}
+                >
+                  <IonIcon icon={layersOutline} /> Buildings &amp; floors
+                </button>
               </aside>
             )}
             {screen !== 'login' && navOpen && (
@@ -608,7 +781,7 @@ export default function App() {
       <section className="draft-recovery" aria-label="Previous survey draft">
         <div>
           <strong>Unfinished survey available</strong>
-          <span>{recoveredDraft.survey.floorName} · {recoveredDraft.survey.surveyor} · Saved {new Date(recoveredDraft.updatedAt).toLocaleString()}</span>
+          <span>{recoveredDraft.survey.buildingName ? `${recoveredDraft.survey.buildingName} · ` : ''}{recoveredDraft.survey.floorName} · {recoveredDraft.survey.surveyor} · Saved {new Date(recoveredDraft.updatedAt).toLocaleString()}</span>
         </div>
         <button type="button" onClick={resumeDraft}>Resume previous survey</button>
         <button type="button" className="draft-discard" onClick={discardDraft}>Discard draft</button>
@@ -623,8 +796,23 @@ export default function App() {
         <p>Ready to see how your spaces are being used?</p>
       </div>
       <div className="header-date">
-        Your workspace {/* Replace with the user's building name when available. */}
-        <strong>Cal Poly Humboldt Library</strong>
+        <label htmlFor="workspace-building-select">Selected building</label>
+        {buildings.length ? (
+          <IonSelect
+            id="workspace-building-select"
+            className="floor-select workspace-building-select"
+            value={selectedBuildingId}
+            aria-label="Select workspace building"
+            interface="popover"
+            onIonChange={event => {
+              if (event.detail.value) selectBuilding(event.detail.value);
+            }}
+          >
+            {buildings.map(building => (
+              <IonSelectOption key={building.id} value={building.id}>{building.name}</IonSelectOption>
+            ))}
+          </IonSelect>
+        ) : <strong>No active buildings</strong>}
       </div>
     </div>
 
@@ -707,6 +895,17 @@ export default function App() {
           Edit layout <i>→</i>
         </b>
       </button>
+
+      <button className="tool-card" onClick={() => setScreen('buildings')}>
+        <span className="tool-icon teal">
+          <IonIcon icon={layersOutline} />
+        </span>
+        <strong>Buildings &amp; floors</strong>
+        <span>Create buildings and upload floor plans</span>
+        <b>
+          Manage workspace <i>→</i>
+        </b>
+      </button>
     </div>
 
     <div className="recent-heading">
@@ -740,7 +939,32 @@ export default function App() {
   </>
 )}
 
-{screen === 'survey' && (
+{screen === 'buildings' && (
+  <BuildingManager
+    buildings={buildings}
+    floors={floors}
+    selectedBuildingId={selectedBuildingId}
+    onSelectBuilding={selectBuilding}
+    onCreateBuilding={name => {
+      const building = createBuilding(name);
+      setBuildings(getBuildings());
+      setFloorStableId('');
+      setNotice(`Created ${building.name}`);
+      return building;
+    }}
+    onAddFloor={async (name, file) => {
+      const added = await addBuildingFloor(selectedBuildingId, name, file);
+      setBuildings(getBuildings());
+      setFloorStableId(added.stableId);
+      setNotice(`Added ${added.name} to ${added.buildingName}`);
+    }}
+    onDeleteBuilding={handleDeleteBuilding}
+    onDeleteFloor={handleDeleteFloor}
+    onBack={() => setScreen('home')}
+  />
+)}
+
+{screen === 'survey' && floor && (
               <>
                 <div className="page-heading compact survey-page-heading">
                   <div>
@@ -751,19 +975,19 @@ export default function App() {
                       <h1>New survey</h1>
                       <IonSelect
                         className="floor-select floor-select-title"
-                        value={floorId}
+                        value={floorStableId}
                         aria-label="Choose floor"
                         interface="popover"
-                        onIonChange={event => requestFloorChange(Number(event.detail.value))}
+                        onIonChange={event => requestFloorChange(String(event.detail.value))}
                       >
                         {floors.map(option => (
-                          <IonSelectOption key={option.id} value={option.id}>
+                          <IonSelectOption key={option.stableId} value={option.stableId}>
                             {option.name}
                           </IonSelectOption>
                         ))}
                       </IonSelect>
                     </div>
-                    <p>Choose a floor, then select furniture to record each seat’s observation state.</p>
+                    <p>{selectedBuilding.name} · Choose a floor, then select furniture to record each seat’s observation state.</p>
                   </div>
                   <div className="heading-actions workspace-heading-controls">
                     <IonButton fill="outline" onClick={finishSurvey} disabled={!activeSurvey}>
@@ -778,6 +1002,8 @@ export default function App() {
                     </div>
                     <FloorMap
                       floorName={floor.name}
+                      floorKey={floorProgressKey(floor)}
+                      floorPlanSrc={floorPlanSrc}
                       regions={regions}
                       furniture={furniture}
                       types={furnitureTypes}
@@ -796,6 +1022,7 @@ export default function App() {
                         setSelectedRegion(undefined);
                       }}
                     />
+                    {floorPlanError && <p className="building-manager-error" role="alert">{floorPlanError}</p>}
                     <div className="map-foot">
                       <span><i className="legend-region"/> Space areas <b>{regions.length}</b></span>
                       <span><i className="legend-furniture"/> Furniture <b>{furniture.length}</b></span>
@@ -944,40 +1171,67 @@ export default function App() {
               </>
             )}
 
-            {screen === 'layout' && (
+            {screen === 'survey' && !floor && (
+              <section className="empty-state">
+                <h2>This building has no floors yet</h2>
+                <p>Add a floor plan in Buildings &amp; floors before starting a survey.</p>
+                <IonButton onClick={() => setScreen('buildings')}>Manage buildings &amp; floors</IonButton>
+              </section>
+            )}
+
+            {screen === 'layout' && floor && (
               <>
                 <Suspense fallback={<div className="screen-loading" role="status">Loading layout builder…</div>}>
                   <LayoutBuilder
-                    key={floor.name}
+                    key={floorProgressKey(floor)}
+                    buildingId={floor.buildingId}
+                    buildingName={floor.buildingName}
+                    floorStableId={floor.stableId}
                     floorName={floor.name}
+                    floorPlanSrc={floorPlanSrc}
                     onBack={() => requestScreenChange('home')}
-                    initialRegions={getRegions(floor.name)}
-                    initialFurniture={getSavedLayouts()[floor.name] ?? getInitialFurniture(floor.name)}
+                    initialRegions={floor.isBuiltIn ? getRegions(floor.name) : []}
+                    initialFurniture={
+                      getSavedFloorFurniture(floor) ??
+                      (floor.isBuiltIn ? getInitialFurniture(floor.name) : [])
+                    }
                     furnitureTypes={furnitureTypes}
                     floorSelector={
                       <IonSelect
                         className="floor-select floor-select-title"
                         aria-label="Choose layout floor"
-                        value={floorId}
+                        value={floorStableId}
                         interface="popover"
-                        onIonChange={(event) => setFloorId(Number(event.detail.value))}
+                        onIonChange={(event) => setFloorStableId(String(event.detail.value))}
                       >
                         {floors.map((option) => (
-                          <IonSelectOption key={option.id} value={option.id}>
+                          <IonSelectOption key={option.stableId} value={option.stableId}>
                             {option.name}
                           </IonSelectOption>
                         ))}
                       </IonSelect>
                     }
                     onPublished={(layout) => {
+                      const layoutKey = layout.buildingId && layout.floorStableId
+                        ? `${layout.buildingId}:${layout.floorStableId}`
+                        : layout.floorName;
                       setPublishedLayouts(current => ({
                         ...current,
-                        [layout.floorName]: structuredClone(layout)
+                        [layoutKey]: structuredClone(layout)
                       }));
-                      const activeSurveyMatches = activeSurvey?.floorName === layout.floorName;
-                      const targetFloor = floors.find(item => item.name === layout.floorName);
+                      const targetFloor = floors.find(item =>
+                        item.buildingId === layout.buildingId &&
+                        item.stableId === layout.floorStableId
+                      );
+                      const activeSurveyMatches = Boolean(activeSurvey && (
+                        (activeSurvey.buildingId === layout.buildingId &&
+                          activeSurvey.floorStableId === layout.floorStableId) ||
+                        (targetFloor?.isBuiltIn &&
+                          !activeSurvey.buildingId &&
+                          activeSurvey.floorName === layout.floorName)
+                      ));
                       const progressMatches = targetFloor
-                        ? surveyProgressByFloor[targetFloor.id]?.survey.floorName === layout.floorName
+                        ? Boolean(surveyProgressByFloor[floorProgressKey(targetFloor)])
                         : false;
 
                       if (activeSurveyMatches && activeSurvey) {
@@ -999,8 +1253,9 @@ export default function App() {
 
                       if (targetFloor) {
                         setSurveyProgressByFloor(current => {
-                          const progress = current[targetFloor.id];
-                          if (!progress || progress.survey.floorName !== layout.floorName) {
+                          const key = floorProgressKey(targetFloor);
+                          const progress = current[key];
+                          if (!progress) {
                             return current;
                           }
                           const updatedSurvey = applyPublishedLayoutToSurvey(
@@ -1009,7 +1264,7 @@ export default function App() {
                           );
                           return {
                             ...current,
-                            [targetFloor.id]: {
+                            [key]: {
                               survey: updatedSurvey,
                               furniture: updatedSurvey.furniture
                             }
@@ -1030,7 +1285,16 @@ export default function App() {
                     }}
                   />
                 </Suspense>
+                {floorPlanError && <p className="building-manager-error" role="alert">{floorPlanError}</p>}
               </>
+            )}
+
+            {screen === 'layout' && !floor && (
+              <section className="empty-state">
+                <h2>This building has no floors yet</h2>
+                <p>Add a floor plan in Buildings &amp; floors to start defining its layout.</p>
+                <IonButton onClick={() => setScreen('buildings')}>Manage buildings &amp; floors</IonButton>
+              </section>
             )}
 
             {screen === 'catalog' && import.meta.env.DEV && (
@@ -1282,7 +1546,7 @@ function SurveyModal({
         {survey && (
           <div className="modal-body">
             <div className="eyebrow">
-              {survey.floorName} · {new Date(survey.createdAt).toLocaleString()}
+              {survey.buildingName ? `${survey.buildingName} · ` : ''}{survey.floorName} · {new Date(survey.createdAt).toLocaleString()}
             </div>
             <h2>{survey.title}</h2>
             <p>Surveyor: {survey.surveyor}</p>
@@ -1357,7 +1621,7 @@ function SurveyRow({
         <span>
           <strong>{survey.title}</strong>
           <small>
-            {survey.floorName} · {summary.furnitureCount} furniture items
+            {survey.buildingName ? `${survey.buildingName} · ` : ''}{survey.floorName} · {summary.furnitureCount} furniture items
           </small>
         </span>
       </button>

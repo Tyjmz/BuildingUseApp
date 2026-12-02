@@ -53,6 +53,20 @@ type SurveyFilters = {
   toTime: string;
 };
 
+export function getSurveyFloorScopeKey(
+  survey: Pick<Survey, 'buildingId' | 'floorStableId' | 'floorId' | 'floorName'>
+): string {
+  return survey.buildingId && survey.floorStableId
+    ? `${survey.buildingId}:${survey.floorStableId}`
+    : survey.floorName;
+}
+
+export function getSurveyFloorLabel(
+  survey: Pick<Survey, 'buildingName' | 'floorName' | 'floorId'>
+): string {
+  return survey.buildingName ? `${survey.buildingName} · ${survey.floorName}` : survey.floorName;
+}
+
 const calculateOccupancyRate = (occupants: number, seats: number) =>
   seats ? Math.round(100 * occupants / seats) : null;
 
@@ -81,7 +95,11 @@ export function filterSurveys(
 
   return surveys.filter(survey => {
     const surveyDay = survey.createdAt.slice(0, 10);
-    if (filters.floor && survey.floorName !== filters.floor) return false;
+    if (
+      filters.floor &&
+      filters.floor !== survey.floorName &&
+      filters.floor !== getSurveyFloorScopeKey(survey)
+    ) return false;
     if (filters.fromDate && surveyDay < filters.fromDate) return false;
     if (filters.toDate && surveyDay > filters.toDate) return false;
     if (fromMinutes === undefined && toMinutes === undefined) return true;
@@ -228,11 +246,13 @@ export function buildAnalytics(
   const total = createEmptyUsage('total', 'All floors', 'All floors');
 
   for (const survey of surveys) {
+    const floorKey = getSurveyFloorScopeKey(survey);
+    const floorLabel = getSurveyFloorLabel(survey);
     const regions = survey.regions ?? fallbackRegions(survey.floorName);
     for (const region of regions) {
-      const areaId = `${survey.floorName}|${region.id}`;
+      const areaId = `${floorKey}|${region.id}`;
       if (!areas.has(areaId)) {
-        areas.set(areaId, createEmptyUsage(areaId, region.name, survey.floorName));
+        areas.set(areaId, createEmptyUsage(areaId, region.name, floorLabel));
       }
     }
 
@@ -246,16 +266,16 @@ export function buildAnalytics(
 
       addUsage(
         floors,
-        survey.floorName,
-        survey.floorName,
-        survey.floorName,
+        floorKey,
+        floorLabel,
+        floorLabel,
         itemCounts
       );
       addUsage(
         furniture,
-        `${survey.floorName}|${item.id}`,
+        `${floorKey}|${item.id}`,
         itemName,
-        survey.floorName,
+        floorLabel,
         itemCounts
       );
 
@@ -263,9 +283,9 @@ export function buildAnalytics(
       if (area) {
         addUsage(
           areas,
-          `${survey.floorName}|${area.id}`,
+          `${floorKey}|${area.id}`,
           area.name,
-          survey.floorName,
+          floorLabel,
           itemCounts
         );
       }
@@ -274,9 +294,9 @@ export function buildAnalytics(
         const observation = getSeatObservation(seat);
         addUsage(
           seats,
-          `${survey.floorName}|${item.id}|${index + 1}`,
+          `${floorKey}|${item.id}|${index + 1}`,
           `${itemName} · Seat ${index + 1}`,
-          survey.floorName,
+          floorLabel,
           {
             occupied: Number(observation === 'occupied'),
             observed: Number(observation !== 'not-observed'),
@@ -331,6 +351,8 @@ export function buildAreaReadings(
   );
 
   for (const survey of surveys) {
+    const floorKey = getSurveyFloorScopeKey(survey);
+    const floorLabel = getSurveyFloorLabel(survey);
     const regions = survey.regions ?? fallbackRegions(survey.floorName);
     for (const item of survey.furniture) {
       const area = findSmallestContainingRegion(item.x, item.y, regions);
@@ -339,9 +361,9 @@ export function buildAreaReadings(
       const catalogTypeId = catalogTypeIdsByTypeId.get(item.typeId) ?? item.typeId;
       addUsage(
         readings,
-        `${survey.floorName}|${catalogTypeId}`,
+        `${floorKey}|${catalogTypeId}`,
         getFurnitureName(item, namesByTypeId),
-        survey.floorName,
+        floorLabel,
         getFurnitureUsageCounts(survey, item)
       );
     }
@@ -369,7 +391,7 @@ export function buildFurnitureHeatmap(
   const referenceDate = new Date(referenceEntry.timestamp);
   const comparisonSurveys = datedSurveys
     .filter(({ survey, timestamp }) =>
-      survey.floorName === referenceEntry.survey.floorName &&
+      getSurveyFloorScopeKey(survey) === getSurveyFloorScopeKey(referenceEntry.survey) &&
       timestamp < referenceEntry.timestamp &&
       timeOfDayDistance(referenceDate, new Date(timestamp)) <= 60
     )

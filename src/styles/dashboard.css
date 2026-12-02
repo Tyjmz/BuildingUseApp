@@ -170,16 +170,16 @@
 }
 .tool-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 13px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
 }
 .tool-card {
-  min-height: 150px;
+  min-height: 130px;
   border: 1px solid var(--line);
   border-radius: 11px;
   background: #fff;
   text-align: left;
-  padding: 15px 15px 13px;
+  padding: 12px 12px 10px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -192,13 +192,13 @@
   box-shadow: 0 5px 15px #183d360d;
 }
 .tool-icon {
-  width: 31px;
-  height: 31px;
+  width: 28px;
+  height: 28px;
   border-radius: 9px;
   display: grid;
   place-items: center;
   font-size: 16px;
-  margin-bottom: 11px;
+  margin-bottom: 8px;
 }
 .tool-icon.teal {
   background: #e7f4ef;
@@ -225,13 +225,14 @@
 .tool-card > span:not(.tool-icon) {
   font-size: 10px;
   color: #84908b;
-  margin-top: 4px;
+  line-height: 1.35;
+  margin-top: 3px;
 }
 .tool-card b {
   font-size: 10px;
   color: #176b5e;
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 8px;
 }
 .tool-card b i {
   font-style: normal;
