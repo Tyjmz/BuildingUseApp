@@ -1,12 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Survey, Region } from '../services/spaceUseService';
 import { getFurnitureTypes, getRegions } from '../services/spaceUseService';
+import {
+  DEFAULT_BUILDING_ID,
+  getBuildingFloors,
+  resolveFloorPlan
+} from '../services/buildingStore';
 import {
   buildAnalytics,
   buildAreaReadings,
   buildFurnitureHeatmap,
   exportAnalyticsCSV,
   filterSurveys,
+  getSurveyFloorLabel,
+  getSurveyFloorScopeKey,
   type FurnitureHeatSpot,
   type Usage
 } from '../services/analyticsService';
@@ -48,10 +55,15 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
   const [selectedFurnitureId, setSelectedFurnitureId] = useState<string | null>(null);
   const [heatmapView, setHeatmapView] = useState<'area' | 'furniture'>('area');
   const [areaHeatmap, setAreaHeatmap] = useState(true);
+  const [mapPlanSrc, setMapPlanSrc] = useState('');
+  const [mapPlanError, setMapPlanError] = useState('');
 
   const furnitureTypes = useMemo(() => getFurnitureTypes(), []);
-  const floorNames = useMemo(
-    () => [...new Set(surveys.map(survey => survey.floorName))].sort(),
+  const floorOptions = useMemo(
+    () => [...new Map(surveys.map(survey => [
+      getSurveyFloorScopeKey(survey),
+      { id: getSurveyFloorScopeKey(survey), label: getSurveyFloorLabel(survey) }
+    ])).values()].sort((first, second) => first.label.localeCompare(second.label)),
     [surveys]
   );
   const filtered = useMemo(
@@ -68,12 +80,46 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
     () => buildAnalytics(filtered, getRegions, furnitureTypes),
     [filtered, furnitureTypes]
   );
-  const mapFloor = floor === 'all'
-    ? stats.floors[0]?.floor ?? floorNames[0]
+  const mapScopeKey = floor === 'all'
+    ? stats.floors[0]?.id ?? floorOptions[0]?.id
     : floor;
-  const mapSurveys = filtered.filter(survey => survey.floorName === mapFloor);
+  const mapFloor = floorOptions.find(option => option.id === mapScopeKey)?.label
+    ?? stats.floors.find(item => item.id === mapScopeKey)?.floor;
+  const mapSurveys = useMemo(
+    () => filtered.filter(survey => getSurveyFloorScopeKey(survey) === mapScopeKey),
+    [filtered, mapScopeKey]
+  );
+  const mapSurvey = mapSurveys[0];
   const mapRegions: Region[] = mapSurveys.find(survey => survey.regions?.length)?.regions ??
-    (mapFloor ? getRegions(mapFloor) : []);
+    (mapSurvey ? getRegions(mapSurvey.floorName) : []);
+  useEffect(() => {
+    let active = true;
+    let resolvedUrl = '';
+    setMapPlanSrc('');
+    setMapPlanError('');
+    if (!mapSurvey) return;
+    const buildingId = mapSurvey.buildingId ?? DEFAULT_BUILDING_ID;
+    const floorStableId = mapSurvey.floorStableId ??
+      (typeof mapSurvey.floorId === 'number' ? `library-floor-${mapSurvey.floorId}` : undefined);
+    const storedFloor = floorStableId
+      ? getBuildingFloors(buildingId).find(item => item.stableId === floorStableId)
+      : undefined;
+    if (!storedFloor) {
+      setMapPlanError('The floor plan for this survey is not available in this browser.');
+      return;
+    }
+    resolveFloorPlan(storedFloor).then(url => {
+      resolvedUrl = url;
+      if (active) setMapPlanSrc(url);
+      else if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+    }).catch(error => {
+      if (active) setMapPlanError(error instanceof Error ? error.message : 'Could not load this floor plan.');
+    });
+    return () => {
+      active = false;
+      if (resolvedUrl.startsWith('blob:')) URL.revokeObjectURL(resolvedUrl);
+    };
+  }, [mapSurvey?.buildingId, mapSurvey?.floorId, mapSurvey?.floorStableId, mapSurvey?.id]);
   const mapStats = useMemo(
     () => buildAnalytics(mapSurveys, getRegions, furnitureTypes),
     [mapSurveys, furnitureTypes]
@@ -84,9 +130,9 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
   );
   const flaggedFurniture = useMemo(() => {
     const flags = new Map<string, FurnitureFlag>();
-    for (const surveyFloor of new Set(filtered.map(survey => survey.floorName))) {
+    for (const surveyFloor of new Set(filtered.map(getSurveyFloorScopeKey))) {
       const heatmap = buildFurnitureHeatmap(
-        filtered.filter(survey => survey.floorName === surveyFloor),
+        filtered.filter(survey => getSurveyFloorScopeKey(survey) === surveyFloor),
         furnitureTypes
       );
       if (!heatmap.referenceSurvey) continue;
@@ -224,7 +270,7 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
             }}
           >
             <option value="all">All floors</option>
-            {floorNames.map(name => <option key={name} value={name}>{name}</option>)}
+            {floorOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
           </select>
         </label>
         <label>
@@ -311,6 +357,7 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
               Heatmap colors
             </label>
           </div>
+          {mapPlanError && <p className="analytics-muted" role="status">{mapPlanError}</p>}
           {mapFloor && (
             <svg
               className="analytics-map"
@@ -318,14 +365,16 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
               role="img"
               aria-label={`Occupancy heatmap for ${mapFloor}`}
             >
-              <image
-                href={`/assets/floorplans/libraryfloor${mapFloor.replace('Floor ', '')}.svg`}
-                x="0"
-                y="0"
-                width="550"
-                height="360"
-                preserveAspectRatio="none"
-              />
+              {mapPlanSrc && (
+                <image
+                  href={mapPlanSrc}
+                  x="0"
+                  y="0"
+                  width="550"
+                  height="360"
+                  preserveAspectRatio="xMidYMid meet"
+                />
+              )}
               {mapRegions.map(region => {
                 const usage = regionRate.get(region.id);
                 const active = selectedArea === region.id;
@@ -449,12 +498,12 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
                 aria-label={`Furniture heatmap for ${mapFloor}`}
               >
                 <image
-                  href={`/assets/floorplans/libraryfloor${mapFloor?.replace('Floor ', '')}.svg`}
+                  href={mapPlanSrc}
                   x="0"
                   y="0"
                   width="550"
                   height="360"
-                  preserveAspectRatio="none"
+                  preserveAspectRatio="xMidYMid meet"
                 />
                 {furnitureHeatmap.furniture.map(item => {
                   const active = selectedFurniture?.id === item.id;

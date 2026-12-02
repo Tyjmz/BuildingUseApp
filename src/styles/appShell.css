@@ -226,13 +226,26 @@
 .header-date {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
   text-align: right;
   color: #94a09a;
-  font-size: 11px;
-}
-.header-date strong {
   font-size: 13px;
-  color: #40514b;
+}
+.header-date label {
+  color: #687970;
+  font-size: 16px;
+  font-weight: 600;
+}
+.header-date .workspace-building-select {
+  --background: #f7f9f7;
+  --border-radius: 8px;
+  --padding-start: 14px;
+  --padding-end: 14px;
+  min-width: 280px;
+  min-height: 44px;
+  border: 1px solid #c8d8cf;
+  color: #263d36;
+  font-size: 22px;
+  font-weight: 700;
 }
 

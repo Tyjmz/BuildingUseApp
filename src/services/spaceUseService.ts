@@ -16,7 +16,16 @@ import type {
 } from './furnitureCatalog.ts';
 
 /** The application uses these small, stable interfaces so screens do not depend on file formats. */
-export type Floor = { id: number; name: string; image: string };
+export type Floor = {
+  id: number | string;
+  stableId: string;
+  buildingId: string;
+  buildingName: string;
+  name: string;
+  image: string;
+  imageBlobId?: string;
+  isBuiltIn: boolean;
+};
 export type Region = { id: string; name: string; room: string; points: { x: number; y: number }[] };
 export type SeatRecord = { occupied: boolean; observation?: SeatObservation; activity: string[] };
 export type FurnitureItem = { id: string; x: number; y: number; typeId: number; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
@@ -25,8 +34,11 @@ export type Survey = {
   title: string;
   surveyor: string;
   createdAt: string;
-  floorId: number;
+  floorId: number | string;
   floorName: string;
+  buildingId?: string;
+  buildingName?: string;
+  floorStableId?: string;
   furniture: FurnitureItem[];
   extraOccupantsByFurniture?: Record<string, number>;
 
@@ -91,7 +103,7 @@ export type FurnitureType = {
 };
 
 const SAVED_SURVEYS_KEY = 'spaceuse.surveys.v1';
-const SAVED_LAYOUTS_KEY = 'spaceuse.layouts.v1';
+export const SAVED_LAYOUTS_KEY = 'spaceuse.layouts.v1';
 
 function ensureUniqueFurnitureIds(items: FurnitureItem[]): FurnitureItem[] {
   const usedIds = new Set<string>();
@@ -108,7 +120,16 @@ function ensureUniqueFurnitureIds(items: FurnitureItem[]): FurnitureItem[] {
 
 /** Returns the supported floors in the order provided by the original application data. */
 export function getFloors(): Floor[] {
-  return (floorPlanData as Floor[]).filter((floor) => /^Floor [123]$/.test(floor.name));
+  return (floorPlanData as { id: number; name: string; image: string }[])
+    .filter((floor) => /^Floor [123]$/.test(floor.name))
+    .map(floor => ({
+      ...floor,
+      stableId: `library-floor-${floor.id}`,
+      buildingId: 'cal-poly-humboldt-library',
+      buildingName: 'Cal Poly Humboldt Library',
+      image: `/assets/floorplans/libraryfloor${floor.id}.svg`,
+      isBuiltIn: true
+    }));
 }
 
 /** Converts the original keyed area JSON into arrays that are simple to render as map polygons. */
@@ -180,7 +201,7 @@ function isSurveyRecord(value: unknown): value is Survey {
     typeof survey.title === 'string' &&
     typeof survey.surveyor === 'string' &&
     typeof survey.createdAt === 'string' &&
-    typeof survey.floorId === 'number' &&
+    (typeof survey.floorId === 'number' || typeof survey.floorId === 'string') &&
     typeof survey.floorName === 'string' &&
     Array.isArray(survey.furniture);
 }
@@ -252,6 +273,33 @@ export function saveLayout(floorName: string, furniture: FurnitureItem[]): void 
   localStorage.setItem(SAVED_LAYOUTS_KEY, JSON.stringify(layouts));
 }
 
+export function getSavedFloorFurniture(floor: Floor): FurnitureItem[] | undefined {
+  const saved = getSavedLayouts();
+  const scoped = saved[`${floor.buildingId}:${floor.stableId}`];
+  if (scoped) return scoped;
+  return floor.isBuiltIn ? saved[floor.name] : undefined;
+}
+
+export function removeSavedFurnitureLayoutsForFloors(floors: Floor[]): void {
+  const raw = localStorage.getItem(SAVED_LAYOUTS_KEY);
+  if (!raw) return;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Error('Saved furniture layouts could not be read; nothing was deleted.');
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Saved furniture layouts have an unsupported format; nothing was deleted.');
+  }
+  const layouts = value as Record<string, unknown>;
+  for (const floor of floors) {
+    delete layouts[`${floor.buildingId}:${floor.stableId}`];
+    if (floor.isBuiltIn) delete layouts[floor.name];
+  }
+  localStorage.setItem(SAVED_LAYOUTS_KEY, JSON.stringify(layouts));
+}
+
 /** Creates the default survey data structure for a newly started floor observation. */
 export function createSurvey(surveyor: string, floor: Floor, furniture: FurnitureItem[]): Survey {
   const now = new Date();
@@ -259,6 +307,9 @@ export function createSurvey(surveyor: string, floor: Floor, furniture: Furnitur
     id: `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
     title: `${floor.name} · ${now.toLocaleDateString()}`,
     surveyor, createdAt: now.toISOString(), floorId: floor.id, floorName: floor.name,
+    buildingId: floor.buildingId,
+    buildingName: floor.buildingName,
+    floorStableId: floor.stableId,
     furniture: structuredClone(furniture).map((item) => ({
       ...item,
         seats: item.seats.map((seat) =>
@@ -298,6 +349,8 @@ export function downloadSurvey(survey: Survey, format: 'json' | 'csv' = 'json'):
   );
   const rows = survey.furniture.flatMap((item) => item.seats.map((seat, index) => ({
     survey: survey.title, surveyor: survey.surveyor, floor: survey.floorName, furnitureId: item.id,
+    building: survey.buildingName ?? '', buildingId: survey.buildingId ?? '',
+    floorStableId: survey.floorStableId ?? '',
     furniture: furnitureNamesByTypeId.get(item.typeId) ?? 'Furniture',
     seat: index + 1,
     observation: getSeatObservation(seat),
@@ -305,7 +358,7 @@ export function downloadSurvey(survey: Survey, format: 'json' | 'csv' = 'json'):
     occupied: getSeatObservation(seat) === 'occupied',
     activities: seat.activity.join('; '),
   })));
-  const text = format === 'json' ? JSON.stringify(normalizedSurvey, null, 2) : [Object.keys(rows[0] ?? { survey: '', surveyor: '', floor: '', furnitureId: '', furniture: '', seat: '', observation: '', observed: '', occupied: '', activities: '' }).join(','), ...rows.map((row) => Object.values(row).map((value) => `"${String(value).replace(/"/g, '""')}"`).join(','))].join('\n');
+  const text = format === 'json' ? JSON.stringify(normalizedSurvey, null, 2) : [Object.keys(rows[0] ?? { survey: '', surveyor: '', building: '', buildingId: '', floor: '', floorStableId: '', furnitureId: '', furniture: '', seat: '', observation: '', observed: '', occupied: '', activities: '' }).join(','), ...rows.map((row) => Object.values(row).map((value) => `"${String(value).replace(/"/g, '""')}"`).join(','))].join('\n');
   const blob = new Blob([text], { type: format === 'json' ? 'application/json' : 'text/csv' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob); link.download = `${survey.title.replace(/[^a-z0-9]+/gi, '-')}.${format}`;
@@ -313,8 +366,13 @@ export function downloadSurvey(survey: Survey, format: 'json' | 'csv' = 'json'):
 }
 
 
-export function getActiveFloorLayout(floorName: string) {
-  const published = loadPublishedLayout(floorName);
+export function getActiveFloorLayout(floor: Floor) {
+  const identity = {
+    buildingId: floor.buildingId,
+    buildingName: floor.buildingName,
+    floorStableId: floor.stableId
+  };
+  const published = loadPublishedLayout(floor.name, identity);
 
   if (published) {
     return {
@@ -328,10 +386,10 @@ export function getActiveFloorLayout(floorName: string) {
   return {
     layoutId: undefined,
     layoutVersion: undefined,
-    regions: getRegions(floorName),
+    regions: floor.isBuiltIn ? getRegions(floor.name) : [],
     furniture: structuredClone(
-      getSavedLayouts()[floorName] ??
-      getInitialFurniture(floorName)
+      getSavedFloorFurniture(floor) ??
+      (floor.isBuiltIn ? getInitialFurniture(floor.name) : [])
     )
   };
 }

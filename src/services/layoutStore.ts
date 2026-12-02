@@ -9,6 +9,9 @@ export type LayoutDocument = {
   schemaVersion: 2;
   id: string;
   floorName: string;
+  buildingId?: string;
+  buildingName?: string;
+  floorStableId?: string;
   version: number;
   status: 'draft' | 'published';
   updatedAt: string;
@@ -22,51 +25,101 @@ type FloorLayouts = {
 };
 
 type LayoutStore = Record<string, FloorLayouts>;
+export type LayoutIdentity = Pick<LayoutDocument, 'buildingId' | 'buildingName' | 'floorStableId'>;
 
-const STORAGE_KEY = 'spaceuse.layouts.v2';
+export const LAYOUTS_STORAGE_KEY = 'spaceuse.layouts.v2';
 
 function readStore(): LayoutStore {
+  const raw = localStorage.getItem(LAYOUTS_STORAGE_KEY);
+  if (!raw) return {};
   try {
-    return JSON.parse(
-      localStorage.getItem(STORAGE_KEY) || '{}'
-    ) as LayoutStore;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error();
+    }
+    return value as LayoutStore;
   } catch {
-    return {};
+    throw new Error('Saved layouts could not be read. No stored layout data was changed.');
   }
 }
 
 function writeStore(store: LayoutStore): void {
   localStorage.setItem(
-    STORAGE_KEY,
+    LAYOUTS_STORAGE_KEY,
     JSON.stringify(store)
   );
 }
 
+export function removeLayoutsForFloors(
+  floors: Array<LayoutIdentity & { floorName: string }>
+): void {
+  const store = readStore();
+  for (const floor of floors) {
+    const key = scopedKey(floor);
+    if (key) delete store[key];
+    if (floor.floorStableId?.startsWith('library-floor-')) {
+      delete store[floor.floorName];
+    }
+  }
+  writeStore(store);
+}
+
+function scopedKey(identity?: LayoutIdentity): string | undefined {
+  if (!identity?.buildingId || !identity.floorStableId) return undefined;
+  return `${identity.buildingId}:${identity.floorStableId}`;
+}
+
+function legacyKey(floorName: string, identity?: LayoutIdentity): string {
+  return identity?.floorStableId?.startsWith('library-floor-')
+    ? floorName
+    : '';
+}
+
+function withIdentity(layout: LayoutDocument, identity?: LayoutIdentity): LayoutDocument {
+  return identity
+    ? { ...structuredClone(layout), ...identity }
+    : structuredClone(layout);
+}
+
 export function loadPublishedLayout(
-  floorName: string
+  floorName: string,
+  identity?: LayoutIdentity
 ): LayoutDocument | undefined {
-  return readStore()[floorName]?.published;
+  const store = readStore();
+  const scoped = scopedKey(identity);
+  const legacy = legacyKey(floorName, identity);
+  const saved = (scoped ? store[scoped] : undefined)?.published
+    ?? (legacy ? store[legacy]?.published : undefined)
+    ?? (!scoped ? store[floorName]?.published : undefined);
+  return saved ? withIdentity(saved, identity) : undefined;
 }
 
 export function loadEditableLayout(
   floorName: string,
   regions: Region[],
-  furniture: FurnitureItem[]
+  furniture: FurnitureItem[],
+  identity?: LayoutIdentity
 ): LayoutDocument {
-  const saved = readStore()[floorName];
+  const store = readStore();
+  const key = scopedKey(identity);
+  const legacy = legacyKey(floorName, identity);
+  const saved = (key ? store[key] : undefined)
+    ?? (legacy ? store[legacy] : undefined)
+    ?? (!key ? store[floorName] : undefined);
 
   if (saved?.draft) {
-    return structuredClone(saved.draft);
+    return withIdentity(saved.draft, identity);
   }
 
   if (saved?.published) {
-    return structuredClone(saved.published);
+    return withIdentity(saved.published, identity);
   }
 
   return {
     schemaVersion: 2,
     id: createId(),
     floorName,
+    ...identity,
     version: 0,
     status: 'draft',
     updatedAt: new Date().toISOString(),
@@ -86,8 +139,9 @@ export function saveLayoutDraft(
     updatedAt: new Date().toISOString()
   };
 
-  store[layout.floorName] = {
-    ...store[layout.floorName],
+  const key = scopedKey(layout) ?? layout.floorName;
+  store[key] = {
+    ...store[key],
     draft: updated
   };
 
@@ -100,8 +154,10 @@ export function publishLayout(
 ): LayoutDocument {
   const store = readStore();
 
+  const key = scopedKey(layout) ?? layout.floorName;
+  const oldKey = legacyKey(layout.floorName, layout);
   const nextVersion =
-    (store[layout.floorName]?.published?.version ?? 0) + 1;
+    ((store[key] ?? store[oldKey] ?? store[layout.floorName])?.published?.version ?? 0) + 1;
 
   const published: LayoutDocument = {
     ...structuredClone(layout),
@@ -111,7 +167,7 @@ export function publishLayout(
     updatedAt: new Date().toISOString()
   };
 
-  store[layout.floorName] = {
+  store[key] = {
     published
   };
 

@@ -50,3 +50,20 @@ test('survey time filters support ranges crossing midnight', () => {
 
   assert.deepEqual(filtered.map(item => item.id), ['late', 'after-midnight']);
 });
+
+test('floor filters distinguish equal display names across buildings', () => {
+  const surveys = [
+    { ...survey('library', 'Floor 1', 2026, 4, 2, 12, 0), buildingId: 'building-a', floorStableId: 'floor-a' },
+    { ...survey('science', 'Floor 1', 2026, 4, 2, 12, 0), buildingId: 'building-b', floorStableId: 'floor-b' }
+  ];
+
+  const filtered = filterSurveys(surveys, {
+    floor: 'building-a:floor-a',
+    fromDate: '',
+    toDate: '',
+    fromTime: '',
+    toTime: ''
+  });
+
+  assert.deepEqual(filtered.map(item => item.id), ['library']);
+});

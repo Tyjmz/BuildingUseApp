@@ -126,12 +126,20 @@
   .page-heading {
     align-items: flex-start;
     gap: 12px;
+    flex-wrap: wrap;
   }
   .page-heading h1 {
     font-size: 24px;
   }
   .header-date {
-    display: none;
+    display: flex;
+    flex: 1 0 100%;
+    text-align: left;
+  }
+  .workspace-building-select {
+    width: 100%;
+    min-width: 0;
+    max-width: 420px;
   }
   .welcome-card {
     height: auto;

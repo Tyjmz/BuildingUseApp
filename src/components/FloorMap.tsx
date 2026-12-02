@@ -17,6 +17,8 @@ type View = { x: number; y: number; w: number; h: number };
 
 type Props = {
   floorName: string;
+  floorKey?: string;
+  floorPlanSrc?: string;
   regions: Region[];
   furniture: FurnitureItem[];
   types: FurnitureType[];
@@ -105,7 +107,7 @@ export default function FloorMap(props: Props) {
       if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
       animationFrame.current = null;
     };
-  }, [props.floorName]);
+  }, [props.floorKey ?? props.floorName]);
 
   // Convert screen coordinates to SVG floor coordinates.
   function point(clientX: number, clientY: number): Point {
@@ -181,7 +183,7 @@ export default function FloorMap(props: Props) {
     if (!svg) return;
     svg.addEventListener('wheel', wheel, { passive: false });
     return () => svg.removeEventListener('wheel', wheel);
-  }, [props.floorName]);
+  }, [props.floorKey ?? props.floorName]);
 
   function focusRegion(region: Region) {
     const xs = region.points.map(p => p.x);
@@ -517,14 +519,16 @@ export default function FloorMap(props: Props) {
         onPointerUp={up}
         onPointerCancel={cancel}
       >
-        <image
-          href={`/assets/floorplans/libraryfloor${props.floorName.replace('Floor ', '')}.svg`}
-          x="0"
-          y="0"
-          width="550"
-          height="360"
-          preserveAspectRatio="none"
-        />
+        {props.floorPlanSrc && (
+          <image
+            href={props.floorPlanSrc}
+            x="0"
+            y="0"
+            width="550"
+            height="360"
+            preserveAspectRatio="xMidYMid meet"
+          />
+        )}
 
         {props.regions.map(region => (
           <polygon
