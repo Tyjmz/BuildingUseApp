@@ -861,10 +861,10 @@ export default function LayoutBuilder({
     setFocusedFurnitureId(current => current === id ? null : current);
   }
 
-  function saveDraft() {
+  async function saveDraft() {
     try {
-      setDoc(saveLayoutDraft(doc));
-      setNotice('Draft saved on this device.');
+      setDoc(await saveLayoutDraft(doc));
+      setNotice('Draft saved.');
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : 'Could not save layout.'
@@ -872,13 +872,13 @@ export default function LayoutBuilder({
     }
   }
 
-  function publish() {
+  async function publish() {
     if (!window.confirm(
       'Publish this layout for new surveys on this floor?'
     )) return;
 
     try {
-      const published = publishLayout(doc);
+      const published = await publishLayout(doc);
       setDoc(published);
       setNotice(`Published layout version ${published.version}.`);
       onPublished?.(published);

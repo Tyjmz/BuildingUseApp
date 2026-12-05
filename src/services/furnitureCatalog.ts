@@ -1,4 +1,6 @@
-import legacyFurnitureData from '../data/furniture.json' with { type: 'json' };
+import { createId } from './createId.ts';
+import { getSnapshot, notify, requireBackend } from '../data/store.ts';
+import type { NewCatalogItem } from '../data/backend.ts';
 
 export const FURNITURE_SHAPES = [
   'rectangle',
@@ -10,6 +12,8 @@ export const FURNITURE_SHAPES = [
 ] as const;
 
 export const DEFAULT_FURNITURE_COLOR = '#ffffff';
+export const CATALOG_PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export const MAX_CATALOG_PHOTO_BYTES = 5 * 1024 * 1024;
 export type FurnitureShape = typeof FURNITURE_SHAPES[number];
 export type CatalogDimensions = { widthCm: number; depthCm: number };
 export type FurnitureMapIcon = { src: string; width: number; height: number };
@@ -43,18 +47,6 @@ export type FurnitureCatalogInput = {
 };
 
 export const CURRENT_LIBRARY_WORKSPACE_ID = 'cal-poly-humboldt-library';
-const STORAGE_KEY_PREFIX = 'spaceuse.furnitureCatalog.v2.';
-const OLD_STORAGE_KEY = 'spaceuse.furnitureCatalog.v1';
-const LIBRARY_MIGRATION_KEY = `spaceuse.furnitureCatalog.libraryMigration.v1.${CURRENT_LIBRARY_WORKSPACE_ID}`;
-const LIBRARY_SHAPE_MIGRATION_KEY = `spaceuse.furnitureCatalog.libraryShapeMigration.v1.${CURRENT_LIBRARY_WORKSPACE_ID}`;
-const IMAGE_DB_NAME = 'spaceuse.furnitureCatalog.images';
-const IMAGE_STORE_NAME = 'images';
-
-type LegacyFurnitureType = {
-  ftype: number;
-  name: string;
-  seats: number;
-};
 
 export const DEFAULT_FOOTPRINTS: Record<FurnitureShape, CatalogDimensions> = {
   rectangle: { widthCm: 120, depthCm: 60 },
@@ -69,14 +61,11 @@ export function getDefaultFootprint(shape: FurnitureShape): CatalogDimensions {
   return { ...DEFAULT_FOOTPRINTS[shape] };
 }
 
+/** Reads the shared catalog loaded after sign-in; active and archived definitions are both returned. */
 export function listFurnitureCatalogItems(
   workspaceId = CURRENT_LIBRARY_WORKSPACE_ID
 ): FurnitureCatalogItem[] {
-  if (workspaceId === CURRENT_LIBRARY_WORKSPACE_ID) {
-    migrateLibraryCatalogOnce();
-    migrateLibraryCatalogToStandardShapesOnce();
-  }
-  return readWorkspaceItems(workspaceId);
+  return structuredClone(getSnapshot().catalog[workspaceId] ?? []);
 }
 
 export function getLatestFurnitureCatalogDefinition(
@@ -102,31 +91,38 @@ export function getLatestFurnitureCatalogDefinition(
   return current;
 }
 
-export function createFurnitureCatalogItem(
+function workspaceItems(workspaceId: string): FurnitureCatalogItem[] {
+  const catalog = getSnapshot().catalog;
+  return catalog[workspaceId] ?? (catalog[workspaceId] = []);
+}
+
+/** Adds an item; the database assigns the next furniture type number so concurrent editors cannot collide. */
+export async function createFurnitureCatalogItem(
   input: FurnitureCatalogInput,
   workspaceId = CURRENT_LIBRARY_WORKSPACE_ID
-): FurnitureCatalogItem {
+): Promise<FurnitureCatalogItem> {
   const clean = validateInput(input);
   const now = new Date().toISOString();
-  const items = listFurnitureCatalogItems(workspaceId);
-  const item: FurnitureCatalogItem = {
+  const item: NewCatalogItem = {
     ...clean,
-    id: crypto.randomUUID(),
-    ftype: nextTypeId(items),
+    id: createId(),
     active: true,
     createdAt: now,
     updatedAt: now
   };
-  writeItems(workspaceId, [...items, item]);
-  return item;
+  const stored = await requireBackend().insertCatalogItem(workspaceId, item);
+  if (!stored) throw new Error('The furniture item could not be saved.');
+  workspaceItems(workspaceId).push(stored);
+  notify();
+  return structuredClone(stored);
 }
 
-export function updateFurnitureCatalogItem(
+export async function updateFurnitureCatalogItem(
   id: string,
   input: FurnitureCatalogInput,
   workspaceId = CURRENT_LIBRARY_WORKSPACE_ID
-): FurnitureCatalogItem {
-  const items = listFurnitureCatalogItems(workspaceId);
+): Promise<FurnitureCatalogItem> {
+  const items = workspaceItems(workspaceId);
   const previous = items.find(item => item.id === id && item.active);
   if (!previous) throw new Error('The furniture item is no longer active.');
 
@@ -137,10 +133,9 @@ export function updateFurnitureCatalogItem(
     item.name.trim().toLocaleLowerCase() === previous.name.trim().toLocaleLowerCase()
   );
   const aliasesFtypes = sameNameVersions.filter(item => item.ftype !== previous.ftype);
-  const updated: FurnitureCatalogItem = {
+  const replacement: NewCatalogItem = {
     ...clean,
-    id: crypto.randomUUID(),
-    ftype: nextTypeId(items),
+    id: createId(),
     supersedesFtype: previous.ftype,
     ...(sameNameVersions.filter(item => item.active).length === 1 && aliasesFtypes.length
       ? { aliasesFtypes: [...new Set([previous.ftype, ...aliasesFtypes.map(item => item.ftype)])] }
@@ -150,101 +145,32 @@ export function updateFurnitureCatalogItem(
     updatedAt: now
   };
 
-  writeItems(workspaceId, [
-    ...items.map(item => item.id === id
-      ? { ...item, active: false, updatedAt: now }
-      : item),
-    updated
-  ]);
-  return updated;
+  const backend = requireBackend();
+  const stored = await backend.insertCatalogItem(workspaceId, replacement);
+  if (!stored) throw new Error('The furniture item could not be saved.');
+  items.push(stored);
+  notify();
+  const retired = { ...previous, active: false, updatedAt: now };
+  await backend.updateCatalogItem(workspaceId, retired);
+  items[items.findIndex(item => item.id === id)] = retired;
+  notify();
+  return structuredClone(stored);
 }
 
-export function archiveFurnitureCatalogItem(
+export async function archiveFurnitureCatalogItem(
   id: string,
   workspaceId = CURRENT_LIBRARY_WORKSPACE_ID
-): void {
-  const items = listFurnitureCatalogItems(workspaceId);
+): Promise<void> {
+  const items = workspaceItems(workspaceId);
   const item = items.find(candidate => candidate.id === id && candidate.active);
   if (!item) throw new Error('The furniture item is no longer active.');
-  const now = new Date().toISOString();
-  writeItems(workspaceId, items.map(candidate => candidate.id === id
-    ? { ...candidate, active: false, updatedAt: now }
-    : candidate));
+  const retired = { ...item, active: false, updatedAt: new Date().toISOString() };
+  await requireBackend().updateCatalogItem(workspaceId, retired);
+  items[items.findIndex(candidate => candidate.id === id)] = retired;
+  notify();
 }
 
-function readWorkspaceItems(workspaceId: string): FurnitureCatalogItem[] {
-  const parsed: unknown = JSON.parse(localStorage.getItem(storageKey(workspaceId)) ?? '[]');
-  if (!Array.isArray(parsed)) {
-    throw new Error('The saved furniture catalog is not a valid list.');
-  }
-  return parsed.filter(isCatalogItem);
-}
-
-function migrateLibraryCatalogOnce(): void {
-  if (localStorage.getItem(LIBRARY_MIGRATION_KEY) === 'complete') return;
-
-  const existing = readWorkspaceItems(CURRENT_LIBRARY_WORKSPACE_ID);
-  const migratedLegacyEntries = readOldCatalogItems();
-  const now = new Date().toISOString();
-  const builtIns = (legacyFurnitureData as LegacyFurnitureType[]).map(type => {
-    return {
-      id: `library-legacy-furniture-${type.ftype}`,
-      ftype: type.ftype,
-      name: type.name,
-      shape: legacyShape(type.ftype),
-      color: DEFAULT_FURNITURE_COLOR,
-      capacity: type.seats,
-      active: true,
-      createdAt: now,
-      updatedAt: now
-    } satisfies FurnitureCatalogItem;
-  });
-
-  const merged: FurnitureCatalogItem[] = [...existing];
-  for (const candidate of [...builtIns, ...migratedLegacyEntries]) {
-    if (merged.some(item => item.id === candidate.id || item.ftype === candidate.ftype)) continue;
-    merged.push(candidate);
-  }
-  writeItems(CURRENT_LIBRARY_WORKSPACE_ID, merged);
-  localStorage.setItem(LIBRARY_MIGRATION_KEY, 'complete');
-}
-
-function migrateLibraryCatalogToStandardShapesOnce(): void {
-  if (localStorage.getItem(LIBRARY_SHAPE_MIGRATION_KEY) === 'complete') return;
-
-  let changed = false;
-  const items = readWorkspaceItems(CURRENT_LIBRARY_WORKSPACE_ID).map(item => {
-    if (!item.mapIcon && item.color) return item;
-    changed = true;
-    const standardItem = {
-      ...item,
-      color: item.color ?? DEFAULT_FURNITURE_COLOR
-    };
-    delete standardItem.mapIcon;
-    return standardItem;
-  });
-
-  if (changed) writeItems(CURRENT_LIBRARY_WORKSPACE_ID, items);
-  localStorage.setItem(LIBRARY_SHAPE_MIGRATION_KEY, 'complete');
-}
-
-function readOldCatalogItems(): FurnitureCatalogItem[] {
-  const raw = localStorage.getItem(OLD_STORAGE_KEY);
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed)) throw new Error('The earlier furniture catalog is not a valid list.');
-  return parsed.filter(isCatalogItem);
-}
-
-function legacyShape(ftype: number): FurnitureShape {
-  if ([3, 17].includes(ftype)) return 'L-shape';
-  if ([4, 5, 14, 15].includes(ftype)) return 'circle';
-  if (ftype === 6) return 'oval';
-  if ([11, 12, 13, 19].includes(ftype)) return 'square';
-  return 'rectangle';
-}
-
-function validateInput(input: FurnitureCatalogInput): Omit<FurnitureCatalogItem,
+export function validateInput(input: FurnitureCatalogInput): Omit<FurnitureCatalogItem,
   'id' | 'ftype' | 'active' | 'createdAt' | 'updatedAt'> {
   const name = input.name.trim();
   if (!name) throw new Error('Enter an item name.');
@@ -275,11 +201,7 @@ function validateInput(input: FurnitureCatalogInput): Omit<FurnitureCatalogItem,
   };
 }
 
-function nextTypeId(items: FurnitureCatalogItem[]): number {
-  return Math.max(999, ...items.map(item => item.ftype)) + 1;
-}
-
-function isCatalogItem(value: unknown): value is FurnitureCatalogItem {
+export function isCatalogItem(value: unknown): value is FurnitureCatalogItem {
   if (!value || typeof value !== 'object') return false;
   const item = value as Partial<FurnitureCatalogItem>;
   return typeof item.id === 'string' &&
@@ -306,62 +228,23 @@ function isCatalogItem(value: unknown): value is FurnitureCatalogItem {
     typeof item.updatedAt === 'string';
 }
 
-function storageKey(workspaceId: string): string {
-  if (!workspaceId.trim()) throw new Error('A workspace ID is required for catalog storage.');
-  return `${STORAGE_KEY_PREFIX}${encodeURIComponent(workspaceId)}`;
-}
-
-function writeItems(workspaceId: string, items: FurnitureCatalogItem[]): void {
-  localStorage.setItem(storageKey(workspaceId), JSON.stringify(items));
-}
-
-function openImageDatabase(): Promise<IDBDatabase> {
-  if (!globalThis.indexedDB) {
-    return Promise.reject(new Error('This browser does not support local photo storage.'));
+export function validateCatalogPhoto(file: Blob): void {
+  if (!(CATALOG_PHOTO_TYPES as readonly string[]).includes(file.type)) {
+    throw new Error('Choose a PNG, JPEG, or WebP photo.');
   }
-
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(IMAGE_DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(IMAGE_STORE_NAME)) {
-        request.result.createObjectStore(IMAGE_STORE_NAME, { keyPath: 'id' });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Could not open local photo storage.'));
-  });
+  if (file.size > MAX_CATALOG_PHOTO_BYTES) {
+    throw new Error('Catalog photos must be 5 MB or smaller.');
+  }
 }
 
 export async function saveFurnitureCatalogImage(file: File): Promise<string> {
-  if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
-  const id = crypto.randomUUID();
-  const database = await openImageDatabase();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(IMAGE_STORE_NAME, 'readwrite');
-      transaction.objectStore(IMAGE_STORE_NAME).add({ id, blob: file });
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error('Could not save the catalog photo.'));
-      transaction.onabort = () => reject(transaction.error ?? new Error('Catalog photo save was canceled.'));
-    });
-  } finally {
-    database.close();
-  }
-  return id;
+  validateCatalogPhoto(file);
+  const key = createId();
+  await requireBackend().uploadCatalogPhoto(key, file);
+  return key;
 }
 
 export async function loadFurnitureCatalogImage(imageKey: string): Promise<string | null> {
-  const database = await openImageDatabase();
-  try {
-    const blob = await new Promise<Blob | null>((resolve, reject) => {
-      const request = database.transaction(IMAGE_STORE_NAME, 'readonly')
-        .objectStore(IMAGE_STORE_NAME)
-        .get(imageKey);
-      request.onsuccess = () => resolve(request.result?.blob ?? null);
-      request.onerror = () => reject(request.error ?? new Error('Could not load the catalog photo.'));
-    });
-    return blob ? URL.createObjectURL(blob) : null;
-  } finally {
-    database.close();
-  }
+  const blob = await requireBackend().downloadCatalogPhoto(imageKey);
+  return blob ? URL.createObjectURL(blob) : null;
 }

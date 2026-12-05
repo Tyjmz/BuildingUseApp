@@ -1,13 +1,16 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, FormEvent } from 'react';
+import type { ChangeEvent } from 'react';
 import {
   IonAlert, IonApp, IonButton, IonContent, IonHeader, IonInput, IonModal, IonPage,
   IonSelect, IonSelectOption, IonTitle, IonToolbar,
 } from '@ionic/react';
-import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, peopleOutline, saveOutline, searchOutline } from 'ionicons/icons';
+import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, cloudUploadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, saveOutline, searchOutline } from 'ionicons/icons';
 import { IonIcon } from '@ionic/react';
 import FloorMap from './components/FloorMap';
 import BuildingManager from './components/BuildingManager';
+import { useAuth } from './auth/AuthGate';
+import { assetUrl } from './services/assetUrl';
+import { refreshSurveys } from './data/store';
 import {
   addBuildingFloor,
   createBuilding,
@@ -23,7 +26,7 @@ import type { LayoutDocument } from './services/layoutStore';
 import { regionContainsFurniture } from './services/mapGeometry';
 import {
   applyPublishedLayoutToSurvey, createSurvey, downloadSurvey, FurnitureItem, Floor, getFurnitureTypes, getInitialFurniture,
-  getActiveFloorLayout, getRegions, getSavedFloorFurniture, getSavedSurveys, importSurveys, saveSurvey, summarizeSurvey, Survey,
+  getActiveFloorLayout, getRegions, getSavedSurveys, importSurveys, saveSurvey, summarizeSurvey, Survey,
 } from './services/spaceUseService';
 import {
   adjustSurveyItemOccupancy,
@@ -38,8 +41,9 @@ import type { SurveyDraft, SurveyDraftInput } from './services/surveyDraftStore'
 const LayoutBuilder = lazy(() => import('./components/LayoutBuilder'));
 const SurveyAnalytics = lazy(() => import('./components/SurveyAnalytics'));
 const FurnitureItems = lazy(() => import('./components/FurnitureItems'));
+const LocalDataImport = lazy(() => import('./components/LocalDataImport'));
 
-type Screen = 'login' | 'home' | 'survey' | 'saved' | 'analysis' | 'layout' | 'catalog' | 'buildings';
+type Screen = 'home' | 'survey' | 'saved' | 'analysis' | 'layout' | 'catalog' | 'buildings' | 'import';
 
 const floorProgressKey = (floor: Pick<Floor, 'buildingId' | 'stableId'>) =>
   `${floor.buildingId}:${floor.stableId}`;
@@ -56,6 +60,7 @@ function surveyFloorStableId(survey: Survey): string | undefined {
 
 /** Provides the application shell and coordinates screen-level state without embedding data rules. */
 export default function App() {
+  const { displayName: surveyor, isAdmin, signOut } = useAuth();
   const [buildings, setBuildings] = useState(getBuildings);
   const [selectedBuildingId, setSelectedBuildingId] = useState(() => {
     const saved = localStorage.getItem('spaceuse.selectedBuilding');
@@ -70,11 +75,8 @@ export default function App() {
   );
   const [furnitureTypes, setFurnitureTypes] = useState(getFurnitureTypes);
   const [recoveredDraft, setRecoveredDraft] = useState<SurveyDraft | null>(() => getSurveyDraft());
-  const [screen, setScreen] = useState<Screen>('login');
+  const [screen, setScreen] = useState<Screen>('home');
   const [navOpen, setNavOpen] = useState(false);
-  const [surveyor, setSurveyor] = useState(() => recoveredDraft?.survey.surveyor ?? '');
-  const [firstName, setFirstName] = useState(() => recoveredDraft?.survey.surveyor.trim().split(/\s+/)[0] ?? '');
-  const [lastName, setLastName] = useState(() => recoveredDraft?.survey.surveyor.trim().split(/\s+/).slice(1).join(' ') ?? '');
   const [surveys, setSurveys] = useState(getSavedSurveys());
   const [floorStableId, setFloorStableId] = useState(
     () => getBuildingFloors(selectedBuildingId)[0]?.stableId ?? ''
@@ -193,25 +195,24 @@ export default function App() {
   useEffect(() => {
     if (!draftToSave) return;
     setSaveStatus('saving');
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      try {
-        saveSurveyDraft(draftToSave);
-        setSaveStatus('saved');
-      } catch {
-        setSaveStatus('failed');
-      }
+      saveSurveyDraft(draftToSave).then(
+        () => { if (!cancelled) setSaveStatus('saved'); },
+        () => { if (!cancelled) setSaveStatus('failed'); }
+      );
     }, 500);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [draftToSave]);
 
   useEffect(() => {
+    // Best effort only: a network request may not finish while the page is closing.
     const flushDraft = () => {
       if (!draftRef.current) return;
-      try {
-        saveSurveyDraft(draftRef.current);
-      } catch {
-        setSaveStatus('failed');
-      }
+      saveSurveyDraft(draftRef.current).catch(() => setSaveStatus('failed'));
     };
     window.addEventListener('pagehide', flushDraft);
     return () => window.removeEventListener('pagehide', flushDraft);
@@ -223,15 +224,6 @@ export default function App() {
       setHoveredSurveyFurnitureId(null);
       setFocusedSurveyFurnitureId(null);
     }
-  }
-
-  /** Validates and saves the surveyor identity before opening the app dashboard. */
-  function submitLogin(event: FormEvent) {
-    event.preventDefault();
-    const name = `${firstName.trim()} ${lastName.trim()}`.trim();
-    if (!name) return;
-    setSurveyor(name);
-    setScreen('home');
   }
 
   function createFloorSurvey(targetFloor: Floor): Survey {
@@ -282,40 +274,45 @@ export default function App() {
     setScreen('survey');
   }
 
-  /** Saves the active survey locally and refreshes dashboard data. */
-  function persistActiveSurvey(): boolean {
+  /** Saves the active survey to the shared database and refreshes dashboard data. */
+  async function persistActiveSurvey(): Promise<boolean> {
     if (!activeSurvey) return false;
     try {
       const completed = { ...activeSurvey, furniture: structuredClone(furniture) };
       let updated = getSavedSurveys();
       for (const progress of Object.values(surveyProgressByFloor)) {
-        updated = saveSurvey({
+        updated = await saveSurvey({
           ...progress.survey,
           furniture: structuredClone(progress.furniture)
         });
       }
-      updated = saveSurvey(completed);
+      updated = await saveSurvey(completed);
       setSurveys(updated);
-      clearSurveyDraft();
       draftRef.current = null;
       setActiveSurvey(null);
       setFurniture([]);
       setSurveyProgressByFloor({});
       setSurveyHasUnsavedChanges(false);
       setSaveStatus('saved');
-      setNotice('Survey saved to this device');
+      try {
+        await clearSurveyDraft();
+      } catch {
+        setNotice('Survey saved. The old draft could not be cleared and may be offered again.');
+        return true;
+      }
+      setNotice('Survey saved');
       return true;
-    } catch {
+    } catch (error) {
       setSaveStatus('failed');
-      setNotice('Survey save failed. Your draft is still available.');
+      setNotice(`Survey save failed${error instanceof Error ? `: ${error.message}` : ''}. Your draft is still available.`);
       return false;
     }
   }
 
-  /** Saves the current floor survey locally, then returns home. */
-  function finishSurvey() {
+  /** Saves the current floor survey, then returns home. */
+  async function finishSurvey() {
     if (!activeSurvey) return;
-    if (persistActiveSurvey()) setScreen('home');
+    if (await persistActiveSurvey()) setScreen('home');
   }
 
   function resumeDraft() {
@@ -326,7 +323,6 @@ export default function App() {
       return;
     }
     const resumed = structuredClone(draft.survey);
-    setSurveyor(resumed.surveyor);
     const resumedBuildingId = resumed.buildingId ?? DEFAULT_BUILDING_ID;
     if (buildings.some(item => item.id === resumedBuildingId)) {
       setSelectedBuildingId(resumedBuildingId);
@@ -356,9 +352,9 @@ export default function App() {
     setScreen('survey');
   }
 
-  function discardDraft() {
+  async function discardDraft() {
     try {
-      clearSurveyDraft();
+      await clearSurveyDraft();
       setRecoveredDraft(null);
       setSaveStatus('saved');
       setNotice('Survey draft discarded');
@@ -557,27 +553,46 @@ export default function App() {
 
   /** Reads a survey JSON export from disk and delegates validation and persistence to the service. */
   async function importSurveyFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
     try {
-      const imported = importSurveys(await file.text());
+      const imported = await importSurveys(await file.text());
       setSurveys(imported);
       setNotice('Survey file imported');
     } catch {
       setNotice('Could not import that survey file');
     }
-    event.target.value = '';
+    input.value = '';
   }
 
-  /** Builds a comparable multi-survey summary using the selected observations. */
+  async function reloadSurveys() {
+    try {
+      await refreshSurveys();
+    } catch {
+      setNotice('Could not refresh surveys from the server.');
+    }
+    setSurveys(getSavedSurveys());
+  }
 
+  async function handleSignOut() {
+    setNavOpen(false);
+    // Flush the private draft first so signing out does not lose the latest observations.
+    if (draftRef.current) {
+      try {
+        await saveSurveyDraft(draftRef.current);
+      } catch {
+        if (!window.confirm('Your latest survey changes could not be saved. Sign out anyway?')) return;
+      }
+    }
+    await signOut();
+  }
 
   return <IonApp>
     <IonPage>
     <IonHeader className="app-header">
           <IonToolbar>
             <div className="app-header-content">
-            {screen !== 'login' && (
               <button
                 type="button"
                 className="nav-menu-toggle"
@@ -588,14 +603,12 @@ export default function App() {
               >
                 <IonIcon icon={menuOutline} />
               </button>
-            )}
             <div className="brand">
-              <img src="/assets/logo.svg" alt="Cal Poly Humboldt" />
+              <img src={assetUrl('assets/logo.svg')} alt="Cal Poly Humboldt" />
               <span>
                 Building<span>UseAnalyizer</span>
               </span>
             </div>
-            {screen !== 'login' && (
               <div className="header-user">
                 <span className="avatar">
                   {surveyor
@@ -605,20 +618,15 @@ export default function App() {
                     .slice(0, 2)}
                 </span>
                 <span>{surveyor}</span>
-                <button aria-label="Sign out" onClick={() => {
-                  setNavOpen(false);
-                  setScreen('login');
-                }}>
+                <button aria-label="Sign out" onClick={() => void handleSignOut()}>
                   <IonIcon icon={logOutOutline} />
                 </button>
               </div>
-            )}
             </div>
           </IonToolbar>
         </IonHeader>
         <IonContent fullscreen>
           <div className={`app-layout${isMapScreen ? ' app-layout-map' : ''}`}>
-            {screen !== 'login' && (
               <aside
                 id="workspace-navigation"
                 className={`side-nav${navOpen ? ' is-open' : ''}`}
@@ -648,7 +656,7 @@ export default function App() {
                   className={screen === 'saved' ? 'nav-active' : ''}
                   onClick={() => {
                     setNavOpen(false);
-                    setSurveys(getSavedSurveys());
+                    void reloadSurveys();
                     requestScreenChange('saved');
                   }}
                 >
@@ -674,7 +682,7 @@ export default function App() {
                 >
                   <IonIcon icon={gridOutline} /> Layout builder
                 </button>
-                {import.meta.env.DEV && (
+                {isAdmin && (
                   <button
                     className={screen === 'catalog' ? 'nav-active' : ''}
                     onClick={() => {
@@ -694,9 +702,17 @@ export default function App() {
                 >
                   <IonIcon icon={layersOutline} /> Buildings &amp; floors
                 </button>
+                <button
+                  className={screen === 'import' ? 'nav-active' : ''}
+                  onClick={() => {
+                    setNavOpen(false);
+                    requestScreenChange('import');
+                  }}
+                >
+                  <IonIcon icon={cloudUploadOutline} /> Import local data
+                </button>
               </aside>
-            )}
-            {screen !== 'login' && navOpen && (
+            {navOpen && (
               <button
                 type="button"
                 className="nav-backdrop"
@@ -705,7 +721,7 @@ export default function App() {
               />
             )}
             <main
-              className={`main-content${screen === 'login' ? ' main-login' : ''}${isMapScreen ? ' main-map-screen' : ''}`}
+              className={`main-content${isMapScreen ? ' main-map-screen' : ''}`}
             >
               {notice && (
                 <button className="notice" onClick={() => setNotice('')}>
@@ -713,66 +729,6 @@ export default function App() {
                   {notice}
                   <span>×</span>
                 </button>
-              )}
-              {screen === 'login' && (
-                <section className="login-wrap">
-                  <div className="login-copy">
-                    <div className="eyebrow">SPACE OBSERVATION, SIMPLIFIED</div>
-                    <h1>
-                      Make every<br />
-                      space <em>count.</em>
-                    </h1>
-                    <p>
-                      Capture how people use your spaces and turn observations
-                      into insight.
-                    </p>
-                    <div className="login-points">
-                      <span>
-                        <i>✓</i> Quick, in-person surveys
-                      </span>
-                      <span>
-                        <i>✓</i> Visual floor plan mapping
-                      </span>
-                      <span>
-                        <i>✓</i> Clear occupancy insights
-                      </span>
-                    </div>
-                  </div>
-                  <form className="login-card" onSubmit={submitLogin}>
-                    <div className="form-icon">
-                      <IonIcon icon={peopleOutline} />
-                    </div>
-                    <div className="eyebrow">WELCOME TO BUILDINGUSEANALYIZER</div>
-                    <h2>Let’s get started</h2>
-                    <p>Enter your name to set up this survey session.</p>
-                    <label>
-                      First name
-                      <IonInput
-                        required
-                        value={firstName}
-                        onIonInput={(event) =>
-                          setFirstName(event.detail.value ?? '')
-                        }
-                        placeholder="e.g. Jordan"
-                      />
-                    </label>
-                    <label>
-                      Last name
-                      <IonInput
-                        required
-                        value={lastName}
-                        onIonInput={(event) =>
-                          setLastName(event.detail.value ?? '')
-                        }
-                        placeholder="e.g. Lee"
-                      />
-                    </label>
-                    <IonButton expand="block" type="submit">
-                      Continue <span className="button-arrow">→</span>
-                    </IonButton>
-                    <small>Your surveys are stored on this device.</small>
-                  </form>
-                </section>
               )}
 
 {screen === 'home' && (
@@ -857,7 +813,7 @@ export default function App() {
       <button
         className="tool-card"
         onClick={() => {
-          setSurveys(getSavedSurveys());
+          void reloadSurveys();
           setScreen('saved');
         }}
       >
@@ -945,13 +901,14 @@ export default function App() {
     floors={floors}
     selectedBuildingId={selectedBuildingId}
     onSelectBuilding={selectBuilding}
-    onCreateBuilding={name => {
-      const building = createBuilding(name);
+    onCreateBuilding={async name => {
+      const building = await createBuilding(name);
       setBuildings(getBuildings());
       setFloorStableId('');
       setNotice(`Created ${building.name}`);
       return building;
     }}
+    canDelete={isAdmin}
     onAddFloor={async (name, file) => {
       const added = await addBuildingFloor(selectedBuildingId, name, file);
       setBuildings(getBuildings());
@@ -1191,10 +1148,7 @@ export default function App() {
                     floorPlanSrc={floorPlanSrc}
                     onBack={() => requestScreenChange('home')}
                     initialRegions={floor.isBuiltIn ? getRegions(floor.name) : []}
-                    initialFurniture={
-                      getSavedFloorFurniture(floor) ??
-                      (floor.isBuiltIn ? getInitialFurniture(floor.name) : [])
-                    }
+                    initialFurniture={floor.isBuiltIn ? getInitialFurniture(floor.name) : []}
                     furnitureTypes={furnitureTypes}
                     floorSelector={
                       <IonSelect
@@ -1297,13 +1251,27 @@ export default function App() {
               </section>
             )}
 
-            {screen === 'catalog' && import.meta.env.DEV && (
+            {screen === 'catalog' && isAdmin && (
               <Suspense fallback={<div className="screen-loading" role="status">Loading furniture catalog…</div>}>
                 <FurnitureItems onCatalogChanged={() => setFurnitureTypes(getFurnitureTypes())} />
               </Suspense>
             )}
 
-            {screen === 'saved' && <><div className="page-heading compact"><div><div className="eyebrow">YOUR OBSERVATIONS</div><h1>Saved surveys</h1><p>Review a survey or export your findings.</p></div><div className="heading-actions"><label className="import-button"><IonIcon icon={cloudDownloadOutline}/> Import JSON<input type="file" accept="application/json,.json" onChange={importSurveyFile}/></label><IonButton fill="outline" onClick={() => setSurveys(getSavedSurveys())}><IonIcon slot="start" icon={searchOutline}/> Refresh list</IonButton></div></div>
+            {screen === 'import' && (
+              <Suspense fallback={<div className="screen-loading" role="status">Loading import tool…</div>}>
+                <LocalDataImport
+                  isAdmin={isAdmin}
+                  onBack={() => setScreen('home')}
+                  onImported={() => {
+                    setBuildings(getBuildings());
+                    setFurnitureTypes(getFurnitureTypes());
+                    setSurveys(getSavedSurveys());
+                  }}
+                />
+              </Suspense>
+            )}
+
+            {screen === 'saved' && <><div className="page-heading compact"><div><div className="eyebrow">SHARED OBSERVATIONS</div><h1>Saved surveys</h1><p>Review a survey or export your findings.</p></div><div className="heading-actions"><label className="import-button"><IonIcon icon={cloudDownloadOutline}/> Import JSON<input type="file" accept="application/json,.json" onChange={importSurveyFile}/></label><IonButton fill="outline" onClick={reloadSurveys}><IonIcon slot="start" icon={searchOutline}/> Refresh list</IonButton></div></div>
               {surveys.length ? <div className="survey-table full-table"><div className="table-head"><span>Survey</span><span>Surveyor</span><span>Occupancy</span><span>Date</span><span>Actions</span></div>{surveys.map((survey) => <SurveyRow key={survey.id} survey={survey} onView={viewSurvey} onExport={(format) => downloadSurvey(survey, format)}/>)}</div> : <div className="empty-state"><div>◷</div><h2>No saved surveys yet</h2><p>When you complete a survey, it will be saved here.</p><IonButton onClick={startSurvey}>Start a survey</IonButton></div>}
             </>}
 
@@ -1325,10 +1293,13 @@ export default function App() {
               text: 'Save and leave',
               handler: () => {
                 if (pendingExitScreen !== null) {
-                  if (persistActiveSurvey()) {
-                    setScreen(pendingExitScreen);
-                    setPendingExitScreen(null);
-                  }
+                  const target = pendingExitScreen;
+                  void persistActiveSurvey().then(saved => {
+                    if (saved) {
+                      setScreen(target);
+                      setPendingExitScreen(null);
+                    }
+                  });
                 }
               },
             },
@@ -1337,8 +1308,8 @@ export default function App() {
               role: 'destructive',
               handler: () => {
                 if (pendingExitScreen !== null) {
-                  try {
-                    clearSurveyDraft();
+                  const target = pendingExitScreen;
+                  void clearSurveyDraft().then(() => {
                     draftRef.current = null;
                     setActiveSurvey(null);
                     setFurniture([]);
@@ -1347,12 +1318,12 @@ export default function App() {
                     setSaveStatus('saved');
                     updateFurnitureSelection([]);
                     setSelectedRegion(undefined);
-                    setScreen(pendingExitScreen);
+                    setScreen(target);
                     setPendingExitScreen(null);
-                  } catch {
+                  }, () => {
                     setSaveStatus('failed');
                     setNotice('Could not discard the survey draft');
-                  }
+                  });
                 }
               },
             },
