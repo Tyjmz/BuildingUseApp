@@ -18,7 +18,7 @@ All data is shared by the approved team members and stored in Supabase: building
 
 - Configuration uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (see `.env.example`). Only the public publishable key is used; never put a service-role key in the app, `.env` files, or CI.
 - Database setup, the allowlist, and the manual dashboard steps are in [supabase/README.md](supabase/README.md).
-- **Roles:** every approved demo user has the admin role. Users can read shared data, create buildings and floors, edit and publish layouts, save surveys, delete buildings or floors, use the **Furniture / Items** catalog editor, and add approved emails from **Manage users**.
+- **Roles:** every approved user has exactly one role: Admin or Surveyor. Surveyors have the regular shared-workspace permissions; Admins also have the current admin-only permissions, including managing users, furniture catalog changes, and building/floor deletion.
 - **Local data:** older versions kept data in browser `localStorage`/IndexedDB. Open **Import local data** to back it up (including uploaded files) and copy it into the shared workspace. The import never overwrites shared records and never deletes the local copy. Browser storage is per address, so data saved on `localhost` must be imported while signed in on `localhost`, or via the backup file.
 
 ### Deploying to GitHub Pages
@@ -58,6 +58,6 @@ New surveys include building and floor IDs and names, and keep their layout snap
 5. As an admin, open **Furniture / Items** to create and manage shared item definitions.
 6. Open **Buildings & floors** under Tools to create a building or add a named floor and its plan.
 7. Open **Import local data** to copy anything saved in this browser by an older version into the shared workspace.
-8. Use **Manage users** to approve another person's email; they can sign in later with Google using that address.
+8. As an Admin, use **Manage users** to approve another person's email and assign a role; they can sign in later with Google using that address.
 
 The imported historical layout contains pre-positioned furniture for each of the three included floors. Layout Builder supports placing and removing furniture and editing room areas.

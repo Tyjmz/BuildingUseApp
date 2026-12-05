@@ -5,8 +5,9 @@ Access is limited to an email allowlist stored in `private.allowed_emails`. Row 
 ## Manual steps
 
 1. **Create a Supabase project** (free tier is fine). Teammates do **not** need to be Supabase org members; they only sign in to the app with Google.
-2. **Run the migrations in order** in the SQL editor: `migrations/0001_schema.sql`, `0002_rls.sql`, `0003_auth_hook.sql`, and `0004_manage_users.sql`. They are idempotent. The fourth migration makes all currently approved demo users admins and adds the `add_allowed_email` RPC, which permits only an authenticated, currently approved admin to add a normalized email.
-3. **Allowlist**: before users can sign in for the first time, copy `allowlist.example.sql` to `allowlist.local.sql` (gitignored), replace the placeholders with real addresses, and run it in the SQL editor. All approved demo users must have role `admin`. After signing in, they can use **Manage users** to add people one at a time; it does not create auth accounts or send email.
+2. **Run the migrations in order** in the SQL editor for a new project: `migrations/0001_schema.sql`, `0002_rls.sql`, `0003_auth_hook.sql`, `0004_manage_users.sql`, and `0005_user_management.sql`. For an existing project that already ran the first four, run only `0005_user_management.sql`; do not rerun `0004_manage_users.sql`, which promotes approved non-admin entries to Admin. The fifth migration replaces the legacy `member` role with `surveyor` and installs the admin-only list/add/edit/delete RPCs used by **Manage users**. It keeps `private.allowed_emails` inaccessible to browser clients.
+3. **Allowlist**: before users can sign in for the first time, copy `allowlist.example.sql` to `allowlist.local.sql` (gitignored), replace the placeholders with real addresses, and run it in the SQL editor. Keep at least one `admin`; the other approved emails may be `admin` or `surveyor`. After signing in, an Admin can manage approved emails and roles. This does not create auth accounts or send email.
+   - The previous `0004_manage_users.sql` promoted all existing non-admin allowlist entries to Admin. The new migration can convert any remaining `member` rows to Surveyor, but it cannot identify entries that were already promoted by `0004`; review those users in **Manage users** and change their roles as needed.
 4. **Google Cloud OAuth client**: create a Web OAuth client with authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`.
 5. **Authentication > Providers**: enable **Google** (paste the client ID/secret there), and **disable Email** (turn off email signups).
    - Humboldt's Google Workspace may require a Workspace admin to allow/trust the OAuth app before campus accounts can sign in.
@@ -20,5 +21,5 @@ Access is limited to an email allowlist stored in `private.allowed_emails`. Row 
 ## Notes
 
 - Roles come only from `private.allowed_emails` (matched on the confirmed Google email), never from user metadata. Removing a row revokes access immediately.
-- Storage objects can only be created, not overwritten, by members; avoid `upsert: true` uploads (updates are admin-only).
+- Storage objects can be created by approved users but only updated or deleted by Admins; avoid `upsert: true` uploads.
 - Rerun `rls_checks.sql` after any change to the migrations.

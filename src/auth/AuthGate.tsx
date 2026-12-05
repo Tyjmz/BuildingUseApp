@@ -8,7 +8,7 @@ import { createSupabaseBackend } from '../data/supabaseBackend';
 import { getSupabase, getSupabaseConfigError } from '../data/supabaseClient';
 import { hydrate, resetSnapshot, setBackend } from '../data/store';
 
-export type UserRole = 'admin' | 'member';
+export type UserRole = 'admin' | 'surveyor';
 export type AuthInfo = {
   userId: string;
   email: string;
@@ -139,7 +139,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         // The database decides who is approved; this call only routes the UI.
         const { data: role, error } = await supabase.rpc('current_user_role');
         if (error) throw error;
-        if (role !== 'admin' && role !== 'member') {
+        if (role !== 'admin' && role !== 'surveyor') {
           if (active) setPhase({ name: 'not-approved', email: session.user.email ?? '' });
           return;
         }
