@@ -45,6 +45,17 @@ test('catalog items are versioned and archived definitions remain available', as
   assert.deepEqual(listFurnitureCatalogItems('new-institution'), []);
 });
 
+test('new map shapes can be saved and reloaded as catalog definitions', async () => {
+  const backend = await useBackend();
+  for (const shape of ['U-shape', 'arc', 'bench', 'workstation-cluster', 'cog', 'star', 'half-circle', 'half-oval']) {
+    const item = await createFurnitureCatalogItem({ name: `Test ${shape}`, shape, capacity: 2 });
+    assert.equal(item.shape, shape);
+    assert.equal(backend.state.catalog['cal-poly-humboldt-library'].find(saved => saved.id === item.id).shape, shape);
+    const footprint = getDefaultFootprint(shape);
+    assert(footprint.widthCm > 0 && footprint.depthCm > 0);
+  }
+});
+
 test('placed type IDs resolve to the latest catalog appearance across revisions', async () => {
   const workspaceId = 'catalog-map-sync-test';
   await useBackend();

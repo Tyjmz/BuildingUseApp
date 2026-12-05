@@ -1,5 +1,6 @@
 
 import './layoutBuilder.css';
+import PageToolbar from './PageToolbar';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent, ReactNode } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
@@ -10,6 +11,7 @@ import type {
   FurnitureType,
   Region
 } from '../services/spaceUseService';
+import { rotateFurnitureItem } from '../services/spaceUseService';
 import { regionContainsFurniture } from '../services/mapGeometry';
 import FurnitureGlyph, {
   getFurnitureGlyphBounds,
@@ -46,6 +48,7 @@ type Props = {
   initialFurniture: FurnitureItem[];
   furnitureTypes: FurnitureType[];
   floorSelector: ReactNode;
+  onDirtyChange: (dirty: boolean) => void;
   onBack: () => void;
   onPublished?: (layout: LayoutDocument) => void;
 };
@@ -65,6 +68,7 @@ export default function LayoutBuilder({
   initialFurniture,
   furnitureTypes,
   floorSelector,
+  onDirtyChange,
   onBack,
   onPublished
 }: Props) {
@@ -75,6 +79,7 @@ export default function LayoutBuilder({
       floorStableId
     })
   );
+  const savedDocRef = useRef(JSON.stringify(doc));
 
   const [mode, setMode] = useState<Mode>('select');
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
@@ -135,11 +140,13 @@ export default function LayoutBuilder({
   }>(null);
 
   useEffect(() => {
-    setDoc(loadEditableLayout(floorName, initialRegions, initialFurniture, {
+    const loaded = loadEditableLayout(floorName, initialRegions, initialFurniture, {
       buildingId,
       buildingName,
       floorStableId
-    }));
+    });
+    savedDocRef.current = JSON.stringify(loaded);
+    setDoc(loaded);
     setUndo([]);
     setRedo([]);
     setPoints([]);
@@ -157,6 +164,12 @@ export default function LayoutBuilder({
     if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
     selectionHoldTimerRef.current = null;
   }, [buildingId, buildingName, floorName, floorStableId]);
+
+  useEffect(() => {
+    onDirtyChange(JSON.stringify(doc) !== savedDocRef.current);
+  }, [doc, onDirtyChange]);
+
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   useEffect(() => {
     const dialog = areaNameDialogRef.current;
@@ -861,9 +874,20 @@ export default function LayoutBuilder({
     setFocusedFurnitureId(current => current === id ? null : current);
   }
 
+  function rotateFurniture(id: string, degrees: -90 | 90) {
+    commit({
+      ...doc,
+      furniture: doc.furniture.map(item =>
+        item.id === id ? rotateFurnitureItem(item, degrees) : item
+      )
+    });
+  }
+
   async function saveDraft() {
     try {
-      setDoc(await saveLayoutDraft(doc));
+      const saved = await saveLayoutDraft(doc);
+      savedDocRef.current = JSON.stringify(saved);
+      setDoc(saved);
       setNotice('Draft saved.');
     } catch (error) {
       setNotice(
@@ -879,6 +903,7 @@ export default function LayoutBuilder({
 
     try {
       const published = await publishLayout(doc);
+      savedDocRef.current = JSON.stringify(published);
       setDoc(published);
       setNotice(`Published layout version ${published.version}.`);
       onPublished?.(published);
@@ -928,24 +953,16 @@ export default function LayoutBuilder({
 
   return (
     <>
-      <div className="page-heading compact stage2-page-heading">
-        <div>
-          <button className="back-link" type="button" onClick={onBack}>
-            ← Back to overview
-          </button>
-          <div className="eyebrow">SPACE PLANNING · {buildingName}</div>
-          <div className="floor-title-row">
-            <h1>Layout Builder</h1>
-            {floorSelector}
-          </div>
-          <p>Draw areas, arrange furniture, and publish a default floor layout.</p>
-        </div>
-        <div className="heading-actions stage2-heading-controls">
+      <PageToolbar
+        title="Layout Builder"
+        selector={floorSelector}
+        actions={<>
           <IonButton fill="outline" onClick={saveDraft}>
             <IonIcon slot="start" icon={saveOutline} /> Save draft
           </IonButton>
-        </div>
-      </div>
+          <IonButton fill="outline" onClick={onBack}>Back to overview</IonButton>
+        </>}
+      />
 
       <section className="stage2-editor">
       <div className="stage2-body">
@@ -1054,7 +1071,7 @@ export default function LayoutBuilder({
                     isHighlighted && type?.mapIcon ? 'map-icon-highlighted' : ''
                   }`}
                 >
-                  <g transform={`scale(${glyphScale})`}>
+                  <g transform={`rotate(${item.rotation ?? 0}) scale(${glyphScale})`}>
                     <rect
                       x={-footprint.width / 2}
                       y={-footprint.height / 2}
@@ -1233,6 +1250,7 @@ export default function LayoutBuilder({
             <ul>
               <li><strong>Select / Move:</strong> Click an area or furniture. Drag furniture to move it; click blank map to clear selection and fit the floor.</li>
               <li><strong>Multi-select:</strong> Press and hold, then drag across furniture. Drag a selected group to move it together.</li>
+              <li><strong>Rotate:</strong> Select furniture and use Rotate left or Rotate right to turn each item by 90 degrees.</li>
               <li><strong>Draw Area:</strong> Click to add at least 3 corners, then click near the starting marker or choose Close area. Name the area to create it; cancel or leave the name blank to continue drawing.</li>
               <li><strong>Place Furniture:</strong> Choose a type, then click the map to add it.</li>
               <li><strong>Edit Vertices:</strong> Select an area, then drag its corner points to reshape it.</li>
@@ -1309,6 +1327,26 @@ export default function LayoutBuilder({
                         <path d="M4 6h12M8 6V4h4v2m-7 0 .7 10h8.6L15 6m-5 3v4m3-4v4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                       </svg>
                     </button>
+                    <div className="stage2-item-rotation" role="group" aria-label={`Rotate ${furnitureTypes.find(type => type.ftype === item.typeId)?.name ?? 'furniture'}`}>
+                      <button
+                        type="button"
+                        aria-label={`Rotate left ${furnitureTypes.find(type => type.ftype === item.typeId)?.name ?? 'furniture'}`}
+                        onFocus={() => setFocusedFurnitureId(item.id)}
+                        onBlur={() => setFocusedFurnitureId(null)}
+                        onClick={() => rotateFurniture(item.id, -90)}
+                      >
+                        Rotate left
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Rotate right ${furnitureTypes.find(type => type.ftype === item.typeId)?.name ?? 'furniture'}`}
+                        onFocus={() => setFocusedFurnitureId(item.id)}
+                        onBlur={() => setFocusedFurnitureId(null)}
+                        onClick={() => rotateFurniture(item.id, 90)}
+                      >
+                        Rotate right
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

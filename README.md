@@ -43,11 +43,15 @@ The **Furniture / Items** editor is admin-only, and the database enforces it. Th
 
 Survey drafts are debounced and saved privately for the signed-in user; they can be resumed or discarded after reopening the app. JSON imports accept surveys previously exported by this Ionic app. Survey exports are available as JSON and CSV.
 
-The workspace starts with one **Cal Poly Humboldt Library** building and its three original floors. Additional buildings and floors receive stable IDs independent of their display names. Uploaded SVG, PNG, and JPEG floor plans are stored in a private Storage bucket (maximum 10 MB per file). Invalid images and unsupported formats are rejected; PDF uploads are not supported. Uploaded plans can be annotated manually with the existing Layout Builder.
+The survey toolbar provides **Save survey** and **Exit survey**. When there are changes, exiting offers continue or exit without saving, which discards the survey; leaving an unchanged survey keeps its draft available. Draft removal continues after exit, and a warning appears if it fails or has not finished. A new survey must wait until removal finishes. Selecting one furniture item shows its catalog photo in the observation details when available.
+
+The workspace starts with one **Cal Poly Humboldt Library** building and its three original floors. Use the global header to select a building on any page. Switching buildings while a survey is active requires discarding it or continuing the survey; use **Save survey** first to keep it. Save a Layout Builder draft before switching to keep unsaved layout edits. Additional buildings and floors receive stable IDs independent of their display names. Uploaded SVG, PNG, and JPEG floor plans are stored in a private Storage bucket (maximum 10 MB per file). Invalid images and unsupported formats are rejected; PDF uploads are not supported. Uploaded plans can be annotated manually with the existing Layout Builder.
 
 Admins can permanently delete buildings and floors from **Buildings & floors** by typing `delete` in the confirmation prompt. Deleting removes the selected building or floor, its uploaded plan, and its saved layouts; completed surveys and their historical layout snapshots are retained. A building or floor referenced by your own unfinished survey cannot be deleted until that survey is saved or discarded. The final building can be deleted; create another building from the manager to continue.
 
 New surveys include building and floor IDs and names, and keep their layout snapshot.
+
+Layout Builder rotates each selected furniture item independently in 90-degree steps. Rotation is stored as clockwise degrees in the item's optional `rotation` field in layout and survey JSON; older records without it render at 0 degrees. The same orientation appears in survey maps and the furniture heatmap.
 
 ## Main workflows
 

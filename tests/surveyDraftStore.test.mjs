@@ -60,3 +60,47 @@ test('a discard queued after an autosave wins, so the draft is not resurrected',
   assert.equal(backend.state.draft, null);
   assert.equal(getSurveyDraft(), null);
 });
+
+test('a discard waits for an in-flight autosave and does not erase a later draft', async () => {
+  const backend = await useBackend();
+  const save = backend.saveDraft;
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  let first = true;
+  backend.saveDraft = async draft => {
+    if (first) {
+      first = false;
+      await blocked;
+    }
+    return save(draft);
+  };
+  const oldSave = saveSurveyDraft(input);
+  const clear = clearSurveyDraft();
+  const newSave = saveSurveyDraft({ ...input, survey: { ...input.survey, id: 'survey-2' } });
+  release();
+  await Promise.all([oldSave, clear, newSave]);
+  assert.equal(backend.state.draft.survey.id, 'survey-2');
+  assert.equal(getSurveyDraft()?.survey.id, 'survey-2');
+});
+
+test('queued draft work does not affect a replacement session', async () => {
+  const oldBackend = await useBackend();
+  const save = oldBackend.saveDraft;
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  oldBackend.saveDraft = async draft => {
+    await blocked;
+    return save(draft);
+  };
+  const oldSave = saveSurveyDraft(input);
+  await Promise.resolve();
+  const oldClear = clearSurveyDraft();
+  const rejectedClear = assert.rejects(oldClear, /session changed/i);
+  const newBackend = await useBackend();
+  release();
+  await oldSave;
+  await rejectedClear;
+  assert.equal(newBackend.state.draft, null);
+  assert.equal(getSurveyDraft(), null);
+  assert.equal(oldBackend.state.draft.survey.id, 'survey-1');
+});

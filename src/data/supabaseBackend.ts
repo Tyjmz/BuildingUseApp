@@ -45,11 +45,11 @@ async function fetchAll<T>(
 }
 
 /** Reads and writes the shared workspace in Supabase. Row-level security is the real access control. */
-export function createSupabaseBackend(client: SupabaseClient): DataBackend {
+export function createSupabaseBackend(client: SupabaseClient, signedInUserId: string): DataBackend {
   async function userId(): Promise<string> {
     const { data } = await client.auth.getSession();
     const id = data.session?.user.id;
-    if (!id) throw new Error('You must be signed in to use shared data.');
+    if (!id || id !== signedInUserId) throw new Error('Your session changed. Sign in again to use shared data.');
     return id;
   }
 

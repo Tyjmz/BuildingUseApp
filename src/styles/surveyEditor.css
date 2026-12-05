@@ -4,60 +4,21 @@
   padding: 15px 17px;
 }
 .occupancy-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   padding: 4px 2px 15px;
   border-bottom: 1px solid #edf0ee;
+  color: #52625b;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.occupancy-summary > div:first-child span {
-  display: block;
-  color: #98a29d;
-  font-size: 8px;
-  letter-spacing: 0.09em;
-  font-weight: 700;
-}
-.occupancy-summary > div:first-child strong {
-  display: block;
+.occupancy-summary strong {
   color: #2f443c;
-  font:
-    700 23px Manrope,
-    sans-serif;
-  margin-top: 3px;
 }
-.occupancy-summary > div:first-child small {
-  font-size: 12px;
-  color: #98a39e;
-}
-.occupancy-summary > div:first-child .survey-over-capacity-note {
+.occupancy-summary .survey-over-capacity-note {
   display: block;
   margin-top: 4px;
   color: #b9382a;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
-}
-.occupancy-ring {
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  background: conic-gradient(#4c9b84 0%, #eaf0ed 0);
-  display: grid;
-  place-items: center;
-  position: relative;
-}
-.occupancy-ring:before {
-  content: "";
-  position: absolute;
-  inset: 5px;
-  border-radius: 50%;
-  background: #fff;
-}
-.occupancy-ring span {
-  position: relative;
-  color: #357f6d;
-  font-size: 7px;
-  font-weight: 700;
-  text-align: center;
 }
 .seat-heading {
   display: flex;
