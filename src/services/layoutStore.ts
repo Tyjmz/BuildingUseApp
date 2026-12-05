@@ -1,5 +1,6 @@
 import type {
   FurnitureItem,
+  Outlet,
   Region
 } from './spaceUseService';
 import { createId } from './createId.ts';
@@ -17,6 +18,7 @@ export type LayoutDocument = {
   updatedAt: string;
   regions: Region[];
   furniture: FurnitureItem[];
+  outlets?: Outlet[];
 };
 
 export type LayoutIdentity = Pick<LayoutDocument, 'buildingId' | 'buildingName' | 'floorStableId'>;

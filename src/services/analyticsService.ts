@@ -1,4 +1,4 @@
-import type { Survey, Region, FurnitureType, FurnitureItem } from './spaceUseService';
+import type { Survey, Region, FurnitureType, FurnitureItem, Outlet } from './spaceUseService';
 import { getSeatObservation } from './seatObservation.ts';
 
 export type Usage = {
@@ -43,6 +43,32 @@ export type FurnitureHeatmap = {
   furniture: FurnitureHeatSpot[];
 };
 
+export type OutletProximityBand = {
+  id: 'near' | 'middle' | 'far';
+  label: string;
+  observedSeats: number;
+  occupiedSeats: number;
+  rate: number | null;
+};
+
+export type OutletProximity = {
+  availability: 'no-surveys' | 'unavailable' | 'none' | 'no-usable-outlets' | 'malformed' | 'mixed' | 'available';
+  totalSurveys: number;
+  eligibleSurveys: number;
+  missingSnapshotSurveys: number;
+  knownEmptySurveys: number;
+  noUsableOutletSurveys: number;
+  malformedOutletSurveys: number;
+  malformedOutlets: number;
+  usableOutlets: number;
+  notWorkingOutlets: number;
+  unknownOutlets: number;
+  totalOutlets: number;
+  observedSeats: number;
+  excludedObservedSeats: number;
+  bands: OutletProximityBand[];
+};
+
 type UsageCounts = Pick<Usage, 'occupied' | 'observed' | 'unobserved'>;
 
 type SurveyFilters = {
@@ -69,6 +95,17 @@ export function getSurveyFloorLabel(
 
 const calculateOccupancyRate = (occupants: number, seats: number) =>
   seats ? Math.round(100 * occupants / seats) : null;
+
+function isOutletRecord(value: unknown): value is Outlet {
+  if (!value || typeof value !== 'object') return false;
+  const outlet = value as Partial<Outlet>;
+  return typeof outlet.id === 'string' &&
+    Number.isFinite(outlet.x) &&
+    Number.isFinite(outlet.y) &&
+    (outlet.status === 'usable' ||
+      outlet.status === 'not-working' ||
+      outlet.status === 'unknown');
+}
 
 function getMinutesAfterMidnight(time: string): number | undefined {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
@@ -432,6 +469,129 @@ export function buildFurnitureHeatmap(
   });
 
   return { referenceSurvey: referenceEntry.survey, comparisonSurveys, furniture };
+}
+
+/**
+ * Aggregates observed occupancy by nearest usable outlet within each survey's
+ * own snapshot. Distances are floor-map coordinate units, not metres.
+ */
+export function buildOutletProximity(surveys: Survey[]): OutletProximity {
+  const bands: OutletProximityBand[] = [
+    { id: 'near', label: 'Near (0–50 map units)', observedSeats: 0, occupiedSeats: 0, rate: null },
+    { id: 'middle', label: 'Middle (>50–100 map units)', observedSeats: 0, occupiedSeats: 0, rate: null },
+    { id: 'far', label: 'Far (>100 map units)', observedSeats: 0, occupiedSeats: 0, rate: null }
+  ];
+  let eligibleSurveys = 0;
+  let missingSnapshotSurveys = 0;
+  let knownEmptySurveys = 0;
+  let noUsableOutletSurveys = 0;
+  let malformedOutletSurveys = 0;
+  let malformedOutlets = 0;
+  let usableOutlets = 0;
+  let notWorkingOutlets = 0;
+  let unknownOutlets = 0;
+  let totalOutlets = 0;
+  let observedSeats = 0;
+  let excludedObservedSeats = 0;
+
+  for (const survey of surveys) {
+    const outletSnapshot: unknown = survey.outlets;
+    if (outletSnapshot === undefined) {
+      missingSnapshotSurveys += 1;
+      continue;
+    }
+    if (!Array.isArray(outletSnapshot)) {
+      malformedOutletSurveys += 1;
+      continue;
+    }
+    if (outletSnapshot.length === 0) {
+      knownEmptySurveys += 1;
+      continue;
+    }
+    const outlets = outletSnapshot.filter(isOutletRecord);
+    const invalidOutletCount = outletSnapshot.length - outlets.length;
+    if (invalidOutletCount) {
+      malformedOutletSurveys += 1;
+      malformedOutlets += invalidOutletCount;
+      continue;
+    }
+    totalOutlets += outlets.length;
+    notWorkingOutlets += outlets.filter(outlet => outlet.status === 'not-working').length;
+    unknownOutlets += outlets.filter(outlet => outlet.status === 'unknown').length;
+    const usable = outlets.filter(outlet => outlet.status === 'usable');
+    usableOutlets += usable.length;
+    if (!usable.length) {
+      noUsableOutletSurveys += 1;
+      continue;
+    }
+
+    eligibleSurveys += 1;
+    for (const item of survey.furniture) {
+      for (const seat of item.seats) {
+        const observation = getSeatObservation(seat);
+        if (observation === 'not-observed') continue;
+
+        if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) {
+          excludedObservedSeats += 1;
+          continue;
+        }
+        const nearestDistance = usable.reduce((nearest, outlet) =>
+          Math.min(nearest, Math.hypot(item.x - outlet.x, item.y - outlet.y)),
+        Number.POSITIVE_INFINITY);
+        if (!Number.isFinite(nearestDistance)) {
+          excludedObservedSeats += 1;
+          continue;
+        }
+        observedSeats += 1;
+        const band = nearestDistance <= 50
+          ? bands[0]
+          : nearestDistance <= 100
+            ? bands[1]
+            : bands[2];
+        band.observedSeats += 1;
+        if (observation === 'occupied') band.occupiedSeats += 1;
+      }
+    }
+  }
+
+  for (const band of bands) {
+    band.rate = band.observedSeats
+      ? calculateOccupancyRate(band.occupiedSeats, band.observedSeats)
+      : null;
+  }
+
+  const totalSurveys = surveys.length;
+  const availability = eligibleSurveys
+    ? 'available'
+    : totalSurveys === 0
+      ? 'no-surveys'
+      : missingSnapshotSurveys === totalSurveys
+        ? 'unavailable'
+        : knownEmptySurveys === totalSurveys
+          ? 'none'
+          : noUsableOutletSurveys === totalSurveys
+            ? 'no-usable-outlets'
+            : malformedOutletSurveys === totalSurveys
+              ? 'malformed'
+            : 'mixed';
+
+  return {
+    availability,
+    totalSurveys,
+    eligibleSurveys,
+    missingSnapshotSurveys,
+    knownEmptySurveys,
+    noUsableOutletSurveys,
+    malformedOutletSurveys,
+    malformedOutlets,
+    usableOutlets,
+    notWorkingOutlets,
+    unknownOutlets,
+    totalOutlets,
+    observedSeats,
+    excludedObservedSeats,
+    bands
+  };
 }
 
 export function exportAnalyticsCSV(data: Analytics): void {

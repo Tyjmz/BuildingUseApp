@@ -9,6 +9,7 @@ import { saveOutline } from 'ionicons/icons';
 import type {
   FurnitureItem,
   FurnitureType,
+  Outlet,
   Region
 } from '../services/spaceUseService';
 import { rotateFurnitureItem } from '../services/spaceUseService';
@@ -18,6 +19,13 @@ import FurnitureGlyph, {
   getFurnitureLabelColor
 } from './FurnitureGlyph';
 import { createId } from '../services/createId';
+import OutletGlyph from './OutletGlyph';
+import SelectionHoldIndicator, {
+  HOLD_INDICATOR_DELAY_MS,
+  HOLD_MOVEMENT_TOLERANCE_PX,
+  HOLD_SELECT_MS,
+  type HoldIndicator
+} from './SelectionHoldIndicator';
 
 import {
   loadEditableLayout,
@@ -27,7 +35,7 @@ import {
   type LayoutDocument
 } from '../services/layoutStore';
 
-type Mode = 'select' | 'draw' | 'furniture' | 'vertices';
+type Mode = 'select' | 'draw' | 'furniture' | 'outlet' | 'vertices';
 type Point = { x: number; y: number };
 type View = { x: number; y: number; w: number; h: number };
 type AreaNameRequest =
@@ -82,8 +90,10 @@ export default function LayoutBuilder({
   const savedDocRef = useRef(JSON.stringify(doc));
 
   const [mode, setMode] = useState<Mode>('select');
+  const [showOutlets, setShowOutlets] = useState(true);
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [selectedFurnitureIds, setSelectedFurnitureIds] = useState<string[]>([]);
+  const [selectedOutletId, setSelectedOutletId] = useState<string | null>(null);
   const [hoveredFurnitureId, setHoveredFurnitureId] = useState<string | null>(null);
   const [focusedFurnitureId, setFocusedFurnitureId] = useState<string | null>(null);
   const [typeId, setTypeId] = useState(
@@ -95,6 +105,7 @@ export default function LayoutBuilder({
   const [notice, setNotice] = useState('');
   const [view, setView] = useState<View>(FULL_VIEW);
   const [selectionBox, setSelectionBox] = useState<View | null>(null);
+  const [holdIndicator, setHoldIndicator] = useState<HoldIndicator | null>(null);
 
   const [undo, setUndo] = useState<LayoutDocument[]>([]);
   const [redo, setRedo] = useState<LayoutDocument[]>([]);
@@ -109,10 +120,13 @@ export default function LayoutBuilder({
     originView: View;
     initialFurnitureId?: string;
     initialRegionId?: string;
+    initialOutletId?: string;
     active: boolean;
     panning: boolean;
+    moved: boolean;
   } | null>(null);
   const selectionHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdIndicatorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchesRef = useRef(new Map<number, Point>());
   const pinchRef = useRef<null | {
     distance: number;
@@ -124,13 +138,14 @@ export default function LayoutBuilder({
     points: Point[];
     selectedRegion: string | null;
     selectedFurnitureIds: string[];
+    selectedOutletId: string | null;
     undo: LayoutDocument[];
     redo: LayoutDocument[];
     notice: string;
   }>(null);
 
   const dragRef = useRef<null | {
-    kind: 'furniture' | 'vertex';
+    kind: 'furniture' | 'vertex' | 'outlet';
     id: string;
     furnitureIds?: string[];
     index?: number;
@@ -152,6 +167,7 @@ export default function LayoutBuilder({
     setPoints([]);
     setSelectedRegion(null);
     setSelectedFurnitureIds([]);
+    setSelectedOutletId(null);
     setHoveredFurnitureId(null);
     setFocusedFurnitureId(null);
     setMode('select');
@@ -161,8 +177,9 @@ export default function LayoutBuilder({
     touchesRef.current.clear();
     pinchRef.current = null;
     touchStartSnapshotRef.current = null;
-    if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
-    selectionHoldTimerRef.current = null;
+    clearHoldTimers();
+    setHoldIndicator(null);
+    return clearHoldTimers;
   }, [buildingId, buildingName, floorName, floorStableId]);
 
   useEffect(() => {
@@ -188,6 +205,13 @@ export default function LayoutBuilder({
     setUndo(history => [...history.slice(-49), clone(doc)]);
     setRedo([]);
     setDoc(next);
+  }
+
+  function clearHoldTimers() {
+    if (selectionHoldTimerRef.current !== null) clearTimeout(selectionHoldTimerRef.current);
+    if (holdIndicatorTimerRef.current !== null) clearTimeout(holdIndicatorTimerRef.current);
+    selectionHoldTimerRef.current = null;
+    holdIndicatorTimerRef.current = null;
   }
 
   function goBack() {
@@ -329,6 +353,7 @@ export default function LayoutBuilder({
     setPoints([]);
     setSelectedRegion(id);
     setSelectedFurnitureIds([]);
+    setSelectedOutletId(null);
     setMode('select');
     setNotice(`Area "${name}" created.`);
   }
@@ -375,6 +400,7 @@ export default function LayoutBuilder({
         points,
         selectedRegion,
         selectedFurnitureIds,
+        selectedOutletId,
         undo,
         redo,
         notice
@@ -396,13 +422,14 @@ export default function LayoutBuilder({
       setPoints(snapshot.points);
       setSelectedRegion(snapshot.selectedRegion);
       setSelectedFurnitureIds(snapshot.selectedFurnitureIds);
+      setSelectedOutletId(snapshot.selectedOutletId);
       setUndo(snapshot.undo);
       setRedo(snapshot.redo);
       setNotice(snapshot.notice);
     }
 
-    if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
-    selectionHoldTimerRef.current = null;
+    clearHoldTimers();
+    setHoldIndicator(null);
     selectionGestureRef.current = null;
     dragRef.current = null;
     setSelectionBox(null);
@@ -516,13 +543,25 @@ export default function LayoutBuilder({
 
     setSelectedFurnitureIds([item.id]);
     setSelectedRegion(null);
+    setSelectedOutletId(null);
     setNotice(`${type.name} added.`);
+  }
+
+  function addOutlet(p: Point) {
+    const outlet: Outlet = { id: makeId(), x: Math.round(p.x), y: Math.round(p.y), status: 'unknown' };
+    commit({ ...doc, outlets: [...(doc.outlets ?? []), outlet] });
+    setShowOutlets(true);
+    setSelectedOutletId(outlet.id);
+    setSelectedFurnitureIds([]);
+    setSelectedRegion(null);
+    setNotice('Outlet added. Set its status in the sidebar.');
   }
 
   function beginSelectionGesture(
     e: PointerEvent<SVGElement>,
     initialFurnitureId?: string,
-    initialRegionId?: string
+    initialRegionId?: string,
+    initialOutletId?: string
   ) {
     if (mode !== 'select' && mode !== 'vertices') return;
 
@@ -534,17 +573,40 @@ export default function LayoutBuilder({
       originView: { ...view },
       initialFurnitureId,
       initialRegionId,
-      active: false,
-      panning: false
+      initialOutletId,
+      active: e.shiftKey,
+      panning: false,
+      moved: false
     };
     svgRef.current?.setPointerCapture(e.pointerId);
-    if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
+    clearHoldTimers();
+    if (e.shiftKey) {
+      setSelectionBox({ x: start.x, y: start.y, w: 0, h: 0 });
+      return;
+    }
+    const bounds = svgRef.current?.getBoundingClientRect();
+    if (bounds) {
+      const pressX = e.clientX - bounds.left;
+      const pressY = e.clientY - bounds.top;
+      const indicator = {
+        x: clamp(pressX, 20, bounds.width - 20),
+        y: clamp(pressY >= 58 ? pressY - 38 : pressY + 38, 20, bounds.height - 20),
+        active: false
+      };
+      holdIndicatorTimerRef.current = setTimeout(() => {
+        holdIndicatorTimerRef.current = null;
+        const gesture = selectionGestureRef.current;
+        if (gesture?.pointerId === e.pointerId && !gesture.moved) setHoldIndicator(indicator);
+      }, HOLD_INDICATOR_DELAY_MS);
+    }
     selectionHoldTimerRef.current = setTimeout(() => {
+      selectionHoldTimerRef.current = null;
       const gesture = selectionGestureRef.current;
-      if (gesture?.pointerId !== e.pointerId) return;
+      if (gesture?.pointerId !== e.pointerId || gesture.moved) return;
       gesture.active = true;
+      setHoldIndicator(indicator => indicator ? { ...indicator, active: true } : null);
       setSelectionBox({ x: gesture.start.x, y: gesture.start.y, w: 0, h: 0 });
-    }, 450);
+    }, HOLD_SELECT_MS);
   }
 
   function handleSurfacePointerDown(e: PointerEvent<SVGSVGElement>) {
@@ -586,6 +648,11 @@ export default function LayoutBuilder({
       return;
     }
 
+    if (mode === 'outlet') {
+      addOutlet(p);
+      return;
+    }
+
     if (!isFurniture) {
       beginSelectionGesture(e);
     }
@@ -598,7 +665,7 @@ export default function LayoutBuilder({
 
   function startDrag(
     e: PointerEvent<SVGElement>,
-    kind: 'furniture' | 'vertex',
+    kind: 'furniture' | 'vertex' | 'outlet',
     id: string,
     index?: number
   ) {
@@ -624,9 +691,16 @@ export default function LayoutBuilder({
     if (kind === 'furniture') {
       beginSelectionGesture(e, id);
       setSelectedRegion(null);
+      setSelectedOutletId(null);
+    } else if (kind === 'outlet') {
+      beginSelectionGesture(e, undefined, undefined, id);
+      setSelectedOutletId(id);
+      setSelectedRegion(null);
+      setSelectedFurnitureIds([]);
     } else {
       setSelectedRegion(id);
       setSelectedFurnitureIds([]);
+      setSelectedOutletId(null);
     }
   }
 
@@ -639,6 +713,16 @@ export default function LayoutBuilder({
         e.clientY - selectionGesture.startClient.y
       );
 
+      if (distance > HOLD_MOVEMENT_TOLERANCE_PX) {
+        selectionGesture.moved = true;
+        if (!selectionGesture.active) {
+          clearHoldTimers();
+          setHoldIndicator(null);
+        }
+      }
+
+      if (!selectionGesture.moved) return;
+
       if (selectionGesture.active) {
         setSelectionBox({
           x: Math.min(current.x, selectionGesture.start.x),
@@ -649,10 +733,8 @@ export default function LayoutBuilder({
         return;
       }
 
-      if (selectionGesture.panning || (distance > 3 && !selectionGesture.initialFurnitureId)) {
+      if (selectionGesture.panning || (!selectionGesture.initialFurnitureId && !selectionGesture.initialOutletId)) {
         selectionGesture.panning = true;
-        if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
-        selectionHoldTimerRef.current = null;
         setSelectionBox(null);
 
         const bounds = svgRef.current?.getBoundingClientRect();
@@ -678,12 +760,8 @@ export default function LayoutBuilder({
         return;
       }
 
-      if (distance > 3) {
-        selectionGestureRef.current = null;
-        if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
-        selectionHoldTimerRef.current = null;
-        setSelectionBox(null);
-      }
+      selectionGestureRef.current = null;
+      setSelectionBox(null);
     }
 
     const drag = dragRef.current;
@@ -710,6 +788,13 @@ export default function LayoutBuilder({
             : f
         )
       });
+    } else if (drag.kind === 'outlet') {
+      setDoc({
+        ...drag.original,
+        outlets: drag.original.outlets?.map(outlet => outlet.id === drag.id
+          ? { ...outlet, x: clamp(outlet.x + dx, 0, 550), y: clamp(outlet.y + dy, 0, 360) }
+          : outlet)
+      });
     } else {
       setDoc({
         ...drag.original,
@@ -734,14 +819,14 @@ export default function LayoutBuilder({
 
   function endDrag(e: PointerEvent<SVGSVGElement>) {
     const selectionGesture = selectionGestureRef.current;
-    if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
-    selectionHoldTimerRef.current = null;
+    clearHoldTimers();
+    setHoldIndicator(null);
 
     if (selectionGesture?.pointerId === e.pointerId) {
       selectionGestureRef.current = null;
       setSelectionBox(null);
 
-      if (selectionGesture.active) {
+      if (selectionGesture.active && selectionGesture.moved) {
         const end = svgPoint(e.clientX, e.clientY);
         const x1 = Math.min(end.x, selectionGesture.start.x);
         const x2 = Math.max(end.x, selectionGesture.start.x);
@@ -760,6 +845,7 @@ export default function LayoutBuilder({
         }
         setSelectedFurnitureIds([...new Set(ids)]);
         setSelectedRegion(null);
+        setSelectedOutletId(null);
         dragRef.current = null;
         return;
       }
@@ -776,6 +862,7 @@ export default function LayoutBuilder({
           sameSingleSelection ? [] : [selectionGesture.initialFurnitureId]
         );
         setSelectedRegion(null);
+        setSelectedOutletId(null);
       } else if (selectionGesture.initialRegionId) {
         const region = doc.regions.find(
           item => item.id === selectionGesture.initialRegionId
@@ -785,11 +872,15 @@ export default function LayoutBuilder({
             view.w === FULL_VIEW.w || selectedRegion !== region.id;
           setSelectedRegion(region.id);
           setSelectedFurnitureIds([]);
+          setSelectedOutletId(null);
           if (shouldFitRegion) fitRegion(region);
         }
-      } else if (!selectionGesture.initialRegionId) {
+      } else if (selectionGesture.initialOutletId) {
+        setSelectedOutletId(selectionGesture.initialOutletId);
+      } else {
         setSelectedFurnitureIds([]);
         setSelectedRegion(null);
+        setSelectedOutletId(null);
         setView(FULL_VIEW);
       }
       dragRef.current = null;
@@ -819,8 +910,8 @@ export default function LayoutBuilder({
   }
 
   function cancelPointer(e: PointerEvent<SVGSVGElement>) {
-    if (selectionHoldTimerRef.current) clearTimeout(selectionHoldTimerRef.current);
-    selectionHoldTimerRef.current = null;
+    clearHoldTimers();
+    setHoldIndicator(null);
 
     if (selectionGestureRef.current?.pointerId === e.pointerId) {
       selectionGestureRef.current = null;
@@ -842,6 +933,11 @@ export default function LayoutBuilder({
   }
 
   function deleteSelected() {
+    if (selectedOutletId) {
+      commit({ ...doc, outlets: (doc.outlets ?? []).filter(outlet => outlet.id !== selectedOutletId) });
+      setSelectedOutletId(null);
+      return;
+    }
     if (selectedFurnitureIds.length) {
       commit({
         ...doc,
@@ -915,6 +1011,7 @@ export default function LayoutBuilder({
   }
 
   const selectedArea = doc.regions.find(r => r.id === selectedRegion);
+  const selectedOutlet = doc.outlets?.find(outlet => outlet.id === selectedOutletId);
   const selectedAreaFurnitureCount = selectedArea
     ? doc.furniture.filter(item =>
         regionContainsFurniture(selectedArea, item)
@@ -975,7 +1072,7 @@ export default function LayoutBuilder({
           </div>
 
           <div className="stage2-toolbar">
-            {(['select', 'draw', 'furniture', 'vertices'] as const).map(m => (
+            {(['select', 'draw', 'furniture', 'outlet', 'vertices'] as const).map(m => (
               <button
                 key={m}
                 type="button"
@@ -983,12 +1080,14 @@ export default function LayoutBuilder({
                 onClick={() => {
                   setMode(m);
                   setPoints([]);
+                  if (m === 'outlet') setShowOutlets(true);
                 }}
               >
                 {{
                   select: 'Select / Move',
                   draw: 'Draw Area',
                   furniture: 'Place Furniture',
+                  outlet: 'Place Outlet',
                   vertices: 'Edit Vertices'
                 }[m]}
               </button>
@@ -996,6 +1095,17 @@ export default function LayoutBuilder({
 
             <button disabled={!undo.length} onClick={goBack}>Undo</button>
             <button disabled={!redo.length} onClick={goForward}>Redo</button>
+            <label className="stage2-outlet-toggle">
+              <input
+                type="checkbox"
+                checked={showOutlets}
+                onChange={e => {
+                  setShowOutlets(e.target.checked);
+                  if (!e.target.checked) setSelectedOutletId(null);
+                }}
+              />
+              Show outlets
+            </label>
           </div>
 
         <div className="stage2-map-wrap">
@@ -1134,6 +1244,42 @@ export default function LayoutBuilder({
               );
             })}
 
+            {showOutlets && doc.outlets?.map(outlet => (
+              <g
+                key={outlet.id}
+                data-object="outlet"
+                transform={`translate(${outlet.x} ${360 - outlet.y}) scale(${1 / zoomLevel})`}
+                onPointerDown={e => startDrag(e, 'outlet', outlet.id)}
+                onKeyDown={e => {
+                  if (mode === 'select' && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    setSelectedOutletId(outlet.id);
+                    setSelectedRegion(null);
+                    setSelectedFurnitureIds([]);
+                  } else if (mode === 'select' && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                    e.preventDefault();
+                    const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+                    const dy = e.key === 'ArrowDown' ? -1 : e.key === 'ArrowUp' ? 1 : 0;
+                    commit({ ...doc, outlets: doc.outlets?.map(item => item.id === outlet.id
+                      ? { ...item, x: clamp(item.x + dx, 0, 550), y: clamp(item.y + dy, 0, 360) }
+                      : item) });
+                    setSelectedOutletId(outlet.id);
+                    setSelectedRegion(null);
+                    setSelectedFurnitureIds([]);
+                  }
+                }}
+                tabIndex={mode === 'select' ? 0 : -1}
+                role="button"
+                aria-label={`Outlet: ${outlet.status === 'not-working' ? 'not working' : outlet.status}`}
+                style={{ cursor: 'grab', pointerEvents: mode === 'select' ? 'auto' : 'none' }}
+              >
+                <circle r="9" fill="transparent" />
+                {selectedOutletId === outlet.id && <circle r="5" fill="none" stroke="#176b5e" strokeWidth="1" />}
+                <OutletGlyph status={outlet.status} />
+                <title>Outlet: {outlet.status === 'not-working' ? 'not working' : outlet.status}</title>
+              </g>
+            ))}
+
             {mode === 'vertices' &&
               doc.regions
                 .filter(r => r.id === selectedRegion)
@@ -1205,6 +1351,8 @@ export default function LayoutBuilder({
             )}
           </svg>
 
+          <SelectionHoldIndicator indicator={holdIndicator} />
+
           <div className="map-zoom-controls stage2-zoom-controls" aria-label="Map zoom controls">
             <button
               type="button"
@@ -1248,11 +1396,12 @@ export default function LayoutBuilder({
           <details className="stage2-help">
             <summary>Need help?</summary>
             <ul>
-              <li><strong>Select / Move:</strong> Click an area or furniture. Drag furniture to move it; click blank map to clear selection and fit the floor.</li>
-              <li><strong>Multi-select:</strong> Press and hold, then drag across furniture. Drag a selected group to move it together.</li>
+              <li><strong>Select / Move:</strong> Click an area, furniture, or outlet. Drag furniture or an outlet to move it; click blank map to clear selection and fit the floor.</li>
+              <li><strong>Multi-select:</strong> Press and hold until the ring completes, then drag across furniture, or hold Shift while dragging. Drag a selected group to move it together.</li>
               <li><strong>Rotate:</strong> Select furniture and use Rotate left or Rotate right to turn each item by 90 degrees.</li>
               <li><strong>Draw Area:</strong> Click to add at least 3 corners, then click near the starting marker or choose Close area. Name the area to create it; cancel or leave the name blank to continue drawing.</li>
               <li><strong>Place Furniture:</strong> Choose a type, then click the map to add it.</li>
+              <li><strong>Place Outlet:</strong> Click the map to add an outlet, then set its status. Select an outlet to edit or delete it; use arrow keys to move a focused outlet.</li>
               <li><strong>Edit Vertices:</strong> Select an area, then drag its corner points to reshape it.</li>
               <li><strong>Zoom:</strong> Use the mouse wheel or + / −; choose Fit to show the whole floor.</li>
               <li><strong>Undo / Redo:</strong> Reverse or restore your latest layout edits.</li>
@@ -1261,6 +1410,35 @@ export default function LayoutBuilder({
           </details>
 
           <div className="stage2-sidebar-content">
+          {doc.outlets === undefined && (
+            <div>
+              <p>Outlet mapping is unavailable for this layout. Add outlets or confirm there are none.</p>
+              <button type="button" onClick={() => commit({ ...doc, outlets: [] })}>Confirm no outlets</button>
+            </div>
+          )}
+          {mode === 'outlet' && <p>Click the map to place an outlet. New outlets start with unknown status. Green = usable; crossed red = not working; ? = unknown.</p>}
+          {selectedOutlet && (
+            <section>
+              <h3>Outlet</h3>
+              <label>
+                Status
+                <select
+                  value={selectedOutlet.status}
+                  onChange={e => {
+                    const status = e.target.value;
+                    if (status !== 'usable' && status !== 'not-working' && status !== 'unknown') return;
+                    commit({ ...doc, outlets: doc.outlets?.map(outlet =>
+                      outlet.id === selectedOutlet.id ? { ...outlet, status } : outlet
+                    ) });
+                  }}
+                >
+                  <option value="usable">Usable</option>
+                  <option value="not-working">Not working</option>
+                  <option value="unknown">Unknown</option>
+                </select>
+              </label>
+            </section>
+          )}
           {mode === 'furniture' && furnitureTypes.some(type => type.isActive !== false) && (
             <label>
               Furniture type
@@ -1347,13 +1525,31 @@ export default function LayoutBuilder({
                         Rotate right
                       </button>
                     </div>
+                    <label className="stage2-outlet-access">
+                      <input
+                        type="checkbox"
+                        checked={item.hasOutletAccess === true}
+                        onChange={event => {
+                          const hasOutletAccess = event.target.checked;
+                          commit({
+                            ...doc,
+                            furniture: doc.furniture.map(furnitureItem =>
+                              furnitureItem.id === item.id
+                                ? { ...furnitureItem, hasOutletAccess }
+                                : furnitureItem
+                            )
+                          });
+                        }}
+                      />
+                      Has access to an outlet
+                    </label>
                   </div>
                 ))}
               </div>
             </section>
           )}
 
-          {(selectedFurnitureIds.length > 0 || selectedRegion) && (
+          {(selectedFurnitureIds.length > 0 || selectedRegion || selectedOutlet) && (
             <button className="stage2-danger" onClick={deleteSelected}>
               Delete selected{selectedFurnitureIds.length > 1
                 ? ` (${selectedFurnitureIds.length})`
@@ -1380,6 +1576,7 @@ export default function LayoutBuilder({
           <i className="stage2-summary-furniture" />
           Furniture <strong>{doc.furniture.length}</strong>
         </span>
+        <span>Outlets <strong>{doc.outlets?.length ?? 'unavailable'}</strong></span>
       </footer>
       </section>
 
