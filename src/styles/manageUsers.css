@@ -1,0 +1,78 @@
+.manage-users {
+  width: min(100%, 760px);
+}
+
+.manage-users-card {
+  display: grid;
+  gap: 10px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.manage-users-card > label {
+  color: var(--text-heading);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.manage-users-form-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.manage-users-form-row ion-input {
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  --padding-start: 12px;
+  --padding-end: 12px;
+  --highlight-color-focused: var(--green);
+  color: var(--ink);
+}
+
+.manage-users-form-row ion-button {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.manage-users-help,
+.manage-users-feedback {
+  margin: 0;
+  font-size: 12px;
+}
+
+.manage-users-help {
+  color: var(--muted);
+}
+
+.manage-users-feedback {
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+
+.manage-users-feedback.success {
+  border: 1px solid #c9ded4;
+  background: #f0f7f3;
+  color: #284a3f;
+}
+
+.manage-users-feedback.error {
+  border: 1px solid #ead3ce;
+  background: #fff5f2;
+  color: #8a3829;
+}
+
+@media (max-width: 520px) {
+  .manage-users-card {
+    padding: 16px;
+  }
+
+  .manage-users-form-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

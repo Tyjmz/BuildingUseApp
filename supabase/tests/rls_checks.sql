@@ -261,13 +261,16 @@ begin
 
   foreach t in array array[
     'public.is_allowed()', 'public.is_admin()', 'public.current_user_role()',
-    'public.publish_layout(text,text,jsonb)', 'public.hook_restrict_signup(jsonb)'] loop
+    'public.publish_layout(text,text,jsonb)', 'public.hook_restrict_signup(jsonb)',
+    'public.add_allowed_email(text)'] loop
     perform rls_test.check('anon cannot execute ' || t, not has_function_privilege('anon', t, 'execute'));
   end loop;
   perform rls_test.check('authenticated cannot execute hook_restrict_signup',
     not has_function_privilege('authenticated', 'public.hook_restrict_signup(jsonb)', 'execute'));
   perform rls_test.check('authenticated can execute is_allowed',
     has_function_privilege('authenticated', 'public.is_allowed()', 'execute'));
+  perform rls_test.check('authenticated can execute add_allowed_email',
+    has_function_privilege('authenticated', 'public.add_allowed_email(text)', 'execute'));
 
   perform rls_test.check('floor-plans bucket is private with expected limits',
     exists (select 1 from storage.buckets b
@@ -304,6 +307,9 @@ begin
   perform rls_test.denied_select('anon: is_allowed()', 'select public.is_allowed()');
   perform rls_test.denied_select('anon: is_admin()', 'select public.is_admin()');
   perform rls_test.denied_select('anon: current_user_role()', 'select public.current_user_role()');
+  perform rls_test.denied_select(
+    'anon: cannot add an allowed email',
+    $q$select public.add_allowed_email('rls-anon@example.test')$q$);
 end;
 $$;
 reset role;
@@ -321,6 +327,9 @@ begin
   perform rls_test.check('outsider: is_admin() is false', public.is_admin() = false);
   perform rls_test.check('outsider: current_user_role() is null', public.current_user_role() is null);
   perform rls_test.deny_everywhere('outsider', '00000000-0000-4000-8000-0000000000a3');
+  perform rls_test.denied_select(
+    'outsider: cannot add an allowed email',
+    $q$select public.add_allowed_email('rls-outsider-added@example.test')$q$);
 end;
 $$;
 reset role;
@@ -334,6 +343,9 @@ begin
   perform rls_test.check('unconfirmed: current_user is authenticated', current_user = 'authenticated');
   perform rls_test.check('unconfirmed: is_allowed() is false', public.is_allowed() = false);
   perform rls_test.deny_everywhere('unconfirmed', '00000000-0000-4000-8000-0000000000a4');
+  perform rls_test.denied_select(
+    'unconfirmed: cannot add an allowed email',
+    $q$select public.add_allowed_email('rls-unconfirmed-added@example.test')$q$);
 end;
 $$;
 reset role;
@@ -355,6 +367,9 @@ begin
   perform rls_test.check('member: not admin', not public.is_admin());
   perform rls_test.check('member: role is member', public.current_user_role() = 'member');
   perform rls_test.denied_select('member: cannot read private.allowed_emails', 'select 1 from private.allowed_emails');
+  perform rls_test.denied_select(
+    'member: cannot add an allowed email',
+    $q$select public.add_allowed_email('rls-member-added@example.test')$q$);
 
   -- reads
   perform rls_test.ok_select('member: read buildings', 'select 1 from public.buildings', 2);
@@ -465,6 +480,26 @@ begin
   perform rls_test.check('admin: is_admin()', public.is_admin());
   perform rls_test.check('admin: role is admin', public.current_user_role() = 'admin');
   perform rls_test.denied_select('admin: cannot read private.allowed_emails', 'select 1 from private.allowed_emails');
+
+  perform rls_test.check(
+    'admin: adding an email normalizes it and assigns admin',
+    public.add_allowed_email(E' \tNew.User@Example.Test \n'));
+  perform rls_test.check(
+    'admin: normalized address is stored as admin',
+    exists (select 1 from private.allowed_emails
+             where email = 'new.user@example.test' and role = 'admin'));
+  perform rls_test.check(
+    'admin: duplicate email is reported without changing it',
+    not public.add_allowed_email(' RLS-ADMIN@EXAMPLE.TEST '));
+  perform rls_test.check(
+    'admin: adding an email does not create an auth account',
+    not exists (select 1 from auth.users where lower(email) = 'new.user@example.test'));
+  begin
+    perform public.add_allowed_email('not-an-email');
+    raise exception 'FAIL: admin RPC accepted an invalid email';
+  exception when sqlstate '22023' then
+    raise notice 'PASS: admin RPC rejects invalid email';
+  end;
 
   -- buildings
   perform rls_test.ok_dml('admin: insert building',

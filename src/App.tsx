@@ -4,10 +4,11 @@ import {
   IonAlert, IonApp, IonButton, IonContent, IonHeader, IonInput, IonModal, IonPage,
   IonSelect, IonSelectOption, IonTitle, IonToolbar,
 } from '@ionic/react';
-import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, cloudUploadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, saveOutline, searchOutline } from 'ionicons/icons';
+import { analyticsOutline, arrowBackOutline, checkmarkCircleOutline, cloudDownloadOutline, cloudUploadOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, personAddOutline, saveOutline, searchOutline } from 'ionicons/icons';
 import { IonIcon } from '@ionic/react';
 import FloorMap from './components/FloorMap';
 import BuildingManager from './components/BuildingManager';
+import ManageUsers from './components/ManageUsers';
 import { useAuth } from './auth/AuthGate';
 import { assetUrl } from './services/assetUrl';
 import { refreshSurveys } from './data/store';
@@ -43,7 +44,7 @@ const SurveyAnalytics = lazy(() => import('./components/SurveyAnalytics'));
 const FurnitureItems = lazy(() => import('./components/FurnitureItems'));
 const LocalDataImport = lazy(() => import('./components/LocalDataImport'));
 
-type Screen = 'home' | 'survey' | 'saved' | 'analysis' | 'layout' | 'catalog' | 'buildings' | 'import';
+type Screen = 'home' | 'survey' | 'saved' | 'analysis' | 'layout' | 'catalog' | 'buildings' | 'import' | 'users';
 
 const floorProgressKey = (floor: Pick<Floor, 'buildingId' | 'stableId'>) =>
   `${floor.buildingId}:${floor.stableId}`;
@@ -693,6 +694,17 @@ export default function App() {
                     <IonIcon icon={gridOutline} /> Furniture / Items
                   </button>
                 )}
+                {isAdmin && (
+                  <button
+                    className={screen === 'users' ? 'nav-active' : ''}
+                    onClick={() => {
+                      setNavOpen(false);
+                      requestScreenChange('users');
+                    }}
+                  >
+                    <IonIcon icon={personAddOutline} /> Manage users
+                  </button>
+                )}
                 <button
                   className={screen === 'buildings' ? 'nav-active' : ''}
                   onClick={() => {
@@ -1256,6 +1268,8 @@ export default function App() {
                 <FurnitureItems onCatalogChanged={() => setFurnitureTypes(getFurnitureTypes())} />
               </Suspense>
             )}
+
+            {screen === 'users' && isAdmin && <ManageUsers />}
 
             {screen === 'import' && (
               <Suspense fallback={<div className="screen-loading" role="status">Loading import tool…</div>}>
