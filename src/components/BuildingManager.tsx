@@ -8,10 +8,12 @@ type Props = {
   floors: ManagedFloor[];
   selectedBuildingId: string;
   onSelectBuilding: (id: string) => void;
-  onCreateBuilding: (name: string) => Building;
+  onCreateBuilding: (name: string) => Promise<Building>;
   onAddFloor: (name: string, file: File) => Promise<void>;
   onDeleteBuilding: (id: string) => Promise<void>;
   onDeleteFloor: (floorStableId: string) => Promise<void>;
+  /** Deleting buildings and floors is admin-only; the database enforces this regardless of the UI. */
+  canDelete: boolean;
   onBack: () => void;
 };
 
@@ -31,6 +33,7 @@ export default function BuildingManager({
   onAddFloor,
   onDeleteBuilding,
   onDeleteFloor,
+  canDelete,
   onBack
 }: Props) {
   const [buildingName, setBuildingName] = useState('');
@@ -86,15 +89,18 @@ export default function BuildingManager({
     }
   }
 
-  function submitBuilding(event: FormEvent<HTMLFormElement>) {
+  async function submitBuilding(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
+    setBusy(true);
     try {
-      const building = onCreateBuilding(buildingName);
+      const building = await onCreateBuilding(buildingName);
       setBuildingName('');
       onSelectBuilding(building.id);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not create the building.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -153,15 +159,19 @@ export default function BuildingManager({
                 ? floors.map(floor => (
                     <div className="managed-floor-row" key={floor.stableId}>
                       <span>{floor.name}</span>
-                      <button type="button" className="building-manager-danger" onClick={() => requestFloorDelete(floor)}>
-                        Delete
-                      </button>
+                      {canDelete && (
+                        <button type="button" className="building-manager-danger" onClick={() => requestFloorDelete(floor)}>
+                          Delete
+                        </button>
+                      )}
                     </div>
                   ))
                 : <span>No floors yet. Add a floor plan to begin.</span>}
-              <button type="button" className="building-manager-danger" onClick={requestBuildingDelete}>
-                Delete this building
-              </button>
+              {canDelete && (
+                <button type="button" className="building-manager-danger" onClick={requestBuildingDelete}>
+                  Delete this building
+                </button>
+              )}
             </div>
           )}
           {!selectedBuilding && <p>Create a building to begin managing floors.</p>}
@@ -180,7 +190,7 @@ export default function BuildingManager({
                 placeholder="e.g. Science Building"
               />
             </label>
-            <button type="submit">Create building</button>
+            <button type="submit" disabled={busy}>Create building</button>
           </form>
         </section>
 
@@ -216,8 +226,8 @@ export default function BuildingManager({
       </div>
       {error && <p className="building-manager-error" role="alert">{error}</p>}
       <p className="building-manager-note">
-        Building details are stored in this browser. Uploaded floor plan files use IndexedDB;
-        surveys and layouts remain on this device and are not shared across browsers.
+        Buildings, floor plans, layouts, and surveys are shared with everyone approved for this demo.
+        Floor plan files are kept in private cloud storage. Only administrators can delete buildings or floors.
       </p>
       {deleteTarget && (
         <div className="building-delete-backdrop">

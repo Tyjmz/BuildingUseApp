@@ -1,4 +1,5 @@
 import type { FurnitureMapIcon, FurnitureShape } from '../services/furnitureCatalog';
+import { resolveStoredAssetUrl } from '../services/assetUrl';
 
 type Props = {
   shape?: FurnitureShape;
@@ -48,7 +49,7 @@ export default function FurnitureGlyph({
     return (
       <image
         className="furniture-glyph"
-        href={mapIcon.src}
+        href={resolveStoredAssetUrl(mapIcon.src)}
         x={-mapIcon.width / 2}
         y={-mapIcon.height / 2}
         width={mapIcon.width}

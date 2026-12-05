@@ -5,51 +5,58 @@ import {
   getSurveyDraft,
   saveSurveyDraft
 } from '../src/services/surveyDraftStore.ts';
+import { getSnapshot } from '../src/data/store.ts';
+import { useBackend } from './helpers.mjs';
 
-function memoryStorage() {
-  const values = new Map();
-  return {
-    getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, value),
-    removeItem: key => values.delete(key)
-  };
-}
+const input = {
+  schemaVersion: 1,
+  survey: {
+    id: 'survey-1',
+    title: 'Floor 1',
+    surveyor: 'Casey Surveyor',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    floorId: 1,
+    floorName: 'Floor 1',
+    furniture: [{
+      id: 'table-1',
+      x: 5,
+      y: 5,
+      typeId: 1,
+      whiteboard: [],
+      seats: [{ occupied: true, observation: 'occupied', activity: [] }]
+    }],
+    extraOccupantsByFurniture: { 'table-1': 2 }
+  },
+  surveyProgressByFloor: {}
+};
 
-test('survey drafts round-trip independently and can be discarded', () => {
-  globalThis.localStorage = memoryStorage();
-  const input = {
-    schemaVersion: 1,
-    survey: {
-      id: 'survey-1',
-      title: 'Floor 1',
-      surveyor: 'Casey Surveyor',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      floorId: 1,
-      floorName: 'Floor 1',
-      furniture: [{
-        id: 'table-1',
-        x: 5,
-        y: 5,
-        typeId: 1,
-        whiteboard: [],
-        seats: [{ occupied: true, observation: 'occupied', activity: [] }]
-      }],
-      extraOccupantsByFurniture: { 'table-1': 2 }
-    },
-    surveyProgressByFloor: {}
-  };
+test('survey drafts round-trip through the backend, stay out of shared surveys, and can be discarded', async () => {
+  const backend = await useBackend();
 
-  const saved = saveSurveyDraft(input);
+  const saved = await saveSurveyDraft(input);
   assert.equal(saved.survey.surveyor, 'Casey Surveyor');
   assert.equal(getSurveyDraft()?.survey.id, 'survey-1');
   assert.equal(getSurveyDraft()?.survey.extraOccupantsByFurniture?.['table-1'], 2);
-  assert.equal(globalThis.localStorage.getItem('spaceuse.surveys.v1'), null);
-  clearSurveyDraft();
+  assert.equal(backend.state.draft.survey.id, 'survey-1');
+  assert.deepEqual(backend.state.surveys, []);
+
+  await clearSurveyDraft();
+  assert.equal(getSurveyDraft(), null);
+  assert.equal(backend.state.draft, null);
+});
+
+test('invalid stored drafts are not offered for recovery', async () => {
+  await useBackend();
+  getSnapshot().draft = { schemaVersion: 1, survey: {} };
   assert.equal(getSurveyDraft(), null);
 });
 
-test('invalid stored drafts are not offered for recovery', () => {
-  globalThis.localStorage = memoryStorage();
-  globalThis.localStorage.setItem('spaceuse.surveyDraft.v1', '{');
+test('a discard queued after an autosave wins, so the draft is not resurrected', async () => {
+  const backend = await useBackend();
+  const first = saveSurveyDraft(input);
+  const second = saveSurveyDraft(input);
+  const clear = clearSurveyDraft();
+  await Promise.all([first, second, clear]);
+  assert.equal(backend.state.draft, null);
   assert.equal(getSurveyDraft(), null);
 });

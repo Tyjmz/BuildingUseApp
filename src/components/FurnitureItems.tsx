@@ -133,22 +133,23 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
         } : {}),
         ...(imageKey ? { imageKey } : {})
       };
-      if (editor.item) updateFurnitureCatalogItem(editor.item.id, input);
-      else createFurnitureCatalogItem(input);
+      if (editor.item) await updateFurnitureCatalogItem(editor.item.id, input);
+      else await createFurnitureCatalogItem(input);
       setEditor(null);
       reload();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save this item.');
+      reload();
     }
   }
 
-  function archiveItem(item: FurnitureCatalogItem) {
+  async function archiveItem(item: FurnitureCatalogItem) {
     const confirmed = window.confirm(
       `Remove "${item.name}" from the active catalog? Its definition will be archived for existing layouts and surveys.`
     );
     if (!confirmed) return;
     try {
-      archiveFurnitureCatalogItem(item.id);
+      await archiveFurnitureCatalogItem(item.id);
       reload();
       setError('');
     } catch (reason) {
@@ -209,8 +210,8 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
           </label>
           <label className="catalog-image-field">
             Catalog photo <span className="catalog-optional">(optional)</span>
-            <input type="file" accept="image/*" onChange={selectImage} />
-            <small>Saved separately from the map shape; image data is not stored in localStorage.</small>
+            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={selectImage} />
+            <small>PNG, JPEG, or WebP up to 5 MB. Saved separately from the map shape in shared storage.</small>
           </label>
         </div>
         {editor.item?.imageKey && (
@@ -289,7 +290,7 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
             <summary>More info</summary>
             <div className="catalog-info-content">
               <div className="catalog-local-notice" role="note">
-                Development-only catalog editor. This prototype saves on this device only; the name-entry screen is not admin authorization.
+                Administrator-only catalog editor. Changes are shared with everyone who signs in to this demo.
               </div>
               <p className="catalog-photo-note">
                 The optional photo is for the catalog only. Map placement uses the selected shape. Dimensions do not imply an accurate scale before floor-plan calibration.

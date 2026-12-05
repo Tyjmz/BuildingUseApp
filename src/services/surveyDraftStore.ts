@@ -1,4 +1,5 @@
 import type { Survey } from './spaceUseService';
+import { getSnapshot, requireBackend } from '../data/store.ts';
 
 export type SurveyDraft = {
   schemaVersion: 1;
@@ -8,8 +9,6 @@ export type SurveyDraft = {
 };
 
 export type SurveyDraftInput = Omit<SurveyDraft, 'updatedAt'>;
-
-const SURVEY_DRAFT_KEY = 'spaceuse.surveyDraft.v1';
 
 function isSurvey(value: unknown): value is Survey {
   if (!value || typeof value !== 'object') return false;
@@ -37,35 +36,43 @@ function isSurvey(value: unknown): value is Survey {
     });
 }
 
-export function getSurveyDraft(): SurveyDraft | null {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(SURVEY_DRAFT_KEY) ?? 'null');
-    if (!stored || typeof stored !== 'object') return null;
-    const draft = stored as Partial<SurveyDraft>;
-    if (
-      draft.schemaVersion !== 1 ||
-      !isSurvey(draft.survey) ||
-      !draft.surveyProgressByFloor ||
-      typeof draft.surveyProgressByFloor !== 'object' ||
-      Array.isArray(draft.surveyProgressByFloor) ||
-      !Object.values(draft.surveyProgressByFloor).every(isSurvey) ||
-      typeof draft.updatedAt !== 'string'
-    ) return null;
-    return draft as SurveyDraft;
-  } catch {
-    return null;
-  }
+export function isSurveyDraft(stored: unknown): stored is SurveyDraft {
+  if (!stored || typeof stored !== 'object') return false;
+  const draft = stored as Partial<SurveyDraft>;
+  return draft.schemaVersion === 1 &&
+    isSurvey(draft.survey) &&
+    Boolean(draft.surveyProgressByFloor) &&
+    typeof draft.surveyProgressByFloor === 'object' &&
+    !Array.isArray(draft.surveyProgressByFloor) &&
+    Object.values(draft.surveyProgressByFloor as Record<string, unknown>).every(isSurvey) &&
+    typeof draft.updatedAt === 'string';
 }
 
-export function saveSurveyDraft(draft: SurveyDraftInput): SurveyDraft {
+/** The signed-in user's own draft; drafts are private per user and never shared. */
+export function getSurveyDraft(): SurveyDraft | null {
+  const stored = getSnapshot().draft;
+  return isSurveyDraft(stored) ? structuredClone(stored) : null;
+}
+
+// Draft writes run one at a time so a late autosave cannot resurrect a draft that was just discarded.
+let draftQueue: Promise<unknown> = Promise.resolve();
+function enqueueDraftWrite<T>(write: () => Promise<T>): Promise<T> {
+  const result = draftQueue.then(write, write);
+  draftQueue = result.catch(() => undefined);
+  return result;
+}
+
+export async function saveSurveyDraft(draft: SurveyDraftInput): Promise<SurveyDraft> {
   const saved: SurveyDraft = {
     ...structuredClone(draft),
     updatedAt: new Date().toISOString()
   };
-  localStorage.setItem(SURVEY_DRAFT_KEY, JSON.stringify(saved));
+  await enqueueDraftWrite(() => requireBackend().saveDraft(saved));
+  getSnapshot().draft = saved;
   return saved;
 }
 
-export function clearSurveyDraft(): void {
-  localStorage.removeItem(SURVEY_DRAFT_KEY);
+export async function clearSurveyDraft(): Promise<void> {
+  await enqueueDraftWrite(() => requireBackend().clearDraft());
+  getSnapshot().draft = null;
 }

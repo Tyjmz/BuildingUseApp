@@ -1,7 +1,7 @@
 import { loadPublishedLayout } from './layoutStore.ts';
-import floorPlanData from '../data/floorplans.json' with { type: 'json' };
 import areaData from '../data/areas.json' with { type: 'json' };
 import defaultLayout from '../data/default-layout.json' with { type: 'json' };
+import { getSnapshot, notify, requireBackend } from '../data/store.ts';
 import { getSeatObservation, setSeatObservation } from './seatObservation.ts';
 import type { SeatObservation } from './seatObservation.ts';
 import {
@@ -23,7 +23,7 @@ export type Floor = {
   buildingName: string;
   name: string;
   image: string;
-  imageBlobId?: string;
+  imagePath?: string;
   isBuiltIn: boolean;
 };
 export type Region = { id: string; name: string; room: string; points: { x: number; y: number }[] };
@@ -102,9 +102,6 @@ export type FurnitureType = {
   catalogTypeId?: number;
 };
 
-const SAVED_SURVEYS_KEY = 'spaceuse.surveys.v1';
-export const SAVED_LAYOUTS_KEY = 'spaceuse.layouts.v1';
-
 function ensureUniqueFurnitureIds(items: FurnitureItem[]): FurnitureItem[] {
   const usedIds = new Set<string>();
   return items.map((item, index) => {
@@ -116,20 +113,6 @@ function ensureUniqueFurnitureIds(items: FurnitureItem[]): FurnitureItem[] {
     usedIds.add(id);
     return id === item.id ? item : { ...item, id };
   });
-}
-
-/** Returns the supported floors in the order provided by the original application data. */
-export function getFloors(): Floor[] {
-  return (floorPlanData as { id: number; name: string; image: string }[])
-    .filter((floor) => /^Floor [123]$/.test(floor.name))
-    .map(floor => ({
-      ...floor,
-      stableId: `library-floor-${floor.id}`,
-      buildingId: 'cal-poly-humboldt-library',
-      buildingName: 'Cal Poly Humboldt Library',
-      image: `/assets/floorplans/libraryfloor${floor.id}.svg`,
-      isBuiltIn: true
-    }));
 }
 
 /** Converts the original keyed area JSON into arrays that are simple to render as map polygons. */
@@ -184,17 +167,12 @@ export function getInitialFurniture(floorName: string): FurnitureItem[] {
   return ensureUniqueFurnitureIds(items);
 }
 
-/** Reads saved surveys and safely falls back to an empty list if browser storage is unavailable. */
+/** Returns the shared surveys loaded from the backend, newest first. */
 export function getSavedSurveys(): Survey[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(SAVED_SURVEYS_KEY) ?? '[]');
-    return Array.isArray(saved)
-      ? saved.filter(isSurveyRecord).map(normalizeSurvey)
-      : [];
-  } catch { return []; }
+  return getSnapshot().surveys.filter(isSurveyRecord).map(normalizeSurvey);
 }
 
-function isSurveyRecord(value: unknown): value is Survey {
+export function isSurveyRecord(value: unknown): value is Survey {
   if (!value || typeof value !== 'object') return false;
   const survey = value as Partial<Survey>;
   return typeof survey.id === 'string' &&
@@ -206,7 +184,7 @@ function isSurveyRecord(value: unknown): value is Survey {
     Array.isArray(survey.furniture);
 }
 
-function normalizeSurvey(survey: Survey): Survey {
+export function normalizeSurvey(survey: Survey): Survey {
   const furnitureIds = new Set(survey.furniture.map(item => item.id));
   const extraOccupantsByFurniture = Object.fromEntries(
     Object.entries(survey.extraOccupantsByFurniture ?? {}).filter(
@@ -240,64 +218,22 @@ function normalizeSurvey(survey: Survey): Survey {
 }
 
 /** Stores one completed floor survey, replacing an existing copy with the same ID. */
-export function saveSurvey(survey: Survey): Survey[] {
+export async function saveSurvey(survey: Survey): Promise<Survey[]> {
   const normalized = normalizeSurvey(survey);
-  const surveys = getSavedSurveys().filter((saved) => saved.id !== normalized.id);
-  surveys.unshift(normalized);
-  localStorage.setItem(SAVED_SURVEYS_KEY, JSON.stringify(surveys));
-  return surveys;
+  await requireBackend().upsertSurvey(normalized);
+  const snapshot = getSnapshot();
+  snapshot.surveys = [normalized, ...snapshot.surveys.filter(saved => saved.id !== normalized.id)];
+  notify();
+  return getSavedSurveys();
 }
 
 /** Imports surveys exported by this application and ignores records with an incompatible shape. */
-export function importSurveys(jsonText: string): Survey[] {
+export async function importSurveys(jsonText: string): Promise<Survey[]> {
   const decoded: unknown = JSON.parse(jsonText);
   const candidates = Array.isArray(decoded) ? decoded : [decoded];
   const incoming = candidates.filter(isSurveyRecord).map(normalizeSurvey);
-  const merged = [...incoming, ...getSavedSurveys().filter((saved) => !incoming.some((item) => item.id === saved.id))];
-  localStorage.setItem(SAVED_SURVEYS_KEY, JSON.stringify(merged));
-  return merged;
-}
-
-/** Reads optional custom floor layouts without coupling the app to a particular storage provider. */
-export function getSavedLayouts(): Record<string, FurnitureItem[]> {
-  try {
-    const layouts = JSON.parse(localStorage.getItem(SAVED_LAYOUTS_KEY) ?? '{}') as Record<string, FurnitureItem[]>;
-    return Object.fromEntries(Object.entries(layouts).map(([floorName, items]) => [floorName, ensureUniqueFurnitureIds(items)]));
-  } catch { return {}; }
-}
-
-/** Persists a floor layout independently so changing its storage does not affect survey screens. */
-export function saveLayout(floorName: string, furniture: FurnitureItem[]): void {
-  const layouts = getSavedLayouts();
-  layouts[floorName] = furniture;
-  localStorage.setItem(SAVED_LAYOUTS_KEY, JSON.stringify(layouts));
-}
-
-export function getSavedFloorFurniture(floor: Floor): FurnitureItem[] | undefined {
-  const saved = getSavedLayouts();
-  const scoped = saved[`${floor.buildingId}:${floor.stableId}`];
-  if (scoped) return scoped;
-  return floor.isBuiltIn ? saved[floor.name] : undefined;
-}
-
-export function removeSavedFurnitureLayoutsForFloors(floors: Floor[]): void {
-  const raw = localStorage.getItem(SAVED_LAYOUTS_KEY);
-  if (!raw) return;
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    throw new Error('Saved furniture layouts could not be read; nothing was deleted.');
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Saved furniture layouts have an unsupported format; nothing was deleted.');
-  }
-  const layouts = value as Record<string, unknown>;
-  for (const floor of floors) {
-    delete layouts[`${floor.buildingId}:${floor.stableId}`];
-    if (floor.isBuiltIn) delete layouts[floor.name];
-  }
-  localStorage.setItem(SAVED_LAYOUTS_KEY, JSON.stringify(layouts));
+  for (const survey of incoming) await saveSurvey(survey);
+  return getSavedSurveys();
 }
 
 /** Creates the default survey data structure for a newly started floor observation. */
@@ -388,8 +324,7 @@ export function getActiveFloorLayout(floor: Floor) {
     layoutVersion: undefined,
     regions: floor.isBuiltIn ? getRegions(floor.name) : [],
     furniture: structuredClone(
-      getSavedFloorFurniture(floor) ??
-      (floor.isBuiltIn ? getInitialFurniture(floor.name) : [])
+      floor.isBuiltIn ? getInitialFurniture(floor.name) : []
     )
   };
 }
