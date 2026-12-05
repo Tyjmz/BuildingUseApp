@@ -221,6 +221,20 @@
   min-width: 0;
 }
 
+.stage2-item-rotation {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stage2-item-rotation button {
+  flex: 1 1 90px;
+  min-height: 44px;
+  padding: 8px;
+  white-space: nowrap;
+}
+
 .stage2-furniture-info {
   min-height: 42px;
   min-width: 0;

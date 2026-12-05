@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import type { FormEvent, ChangeEvent } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
 import { addOutline, archiveOutline, pencilOutline } from 'ionicons/icons';
-import FurnitureGlyph from './FurnitureGlyph';
+import FurnitureGlyph, { getFurnitureGlyphBounds } from './FurnitureGlyph';
+import PageToolbar from './PageToolbar';
 import {
   FURNITURE_SHAPES,
+  FURNITURE_SHAPE_LABELS,
   DEFAULT_FURNITURE_COLOR,
   archiveFurnitureCatalogItem,
   createFurnitureCatalogItem,
@@ -124,7 +126,7 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
         color: editor.color,
         capacity: Number(editor.capacity),
         modelNumber: editor.modelNumber,
-        ...(editor.item?.mapIcon ? { mapIcon: editor.item.mapIcon } : {}),
+        ...(editor.item?.mapIcon && editor.shape === editor.item.shape ? { mapIcon: editor.item.mapIcon } : {}),
         ...(hasWidth && hasDepth ? {
           dimensionsCm: {
             widthCm: Number(editor.widthCm),
@@ -165,6 +167,9 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
 
   function renderEditor() {
     if (!editor) return null;
+    const mapIcon = editor.shape === editor.item?.shape ? editor.item.mapIcon : undefined;
+    const bounds = getFurnitureGlyphBounds(editor.shape, mapIcon);
+    const previewSize = Math.max(bounds.width, bounds.height) + 4;
 
     return (
       <form className="catalog-editor" onSubmit={saveItem}>
@@ -185,7 +190,7 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
           <label>
             Map shape
             <select value={editor.shape} onChange={event => setEditor({ ...editor, shape: event.target.value as FurnitureShape })}>
-              {FURNITURE_SHAPES.map(shape => <option key={shape} value={shape}>{shape}</option>)}
+              {FURNITURE_SHAPES.map(shape => <option key={shape} value={shape}>{FURNITURE_SHAPE_LABELS[shape]}</option>)}
             </select>
           </label>
           <label>
@@ -213,6 +218,13 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={selectImage} />
             <small>PNG, JPEG, or WebP up to 5 MB. Saved separately from the map shape in shared storage.</small>
           </label>
+        </div>
+        <div className="catalog-map-preview">
+          <span>Map preview</span>
+          <svg viewBox={`${-previewSize / 2} ${-previewSize / 2} ${previewSize} ${previewSize}`} role="img"
+            aria-label={`${FURNITURE_SHAPE_LABELS[editor.shape]} map shape preview`}>
+            <FurnitureGlyph shape={editor.shape} mapIcon={mapIcon} fill={editor.color} stroke="#176b5e" strokeWidth={1.5} />
+          </svg>
         </div>
         {editor.item?.imageKey && (
           <label className="catalog-remove-image">
@@ -251,7 +263,7 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
               {archived && <span className="catalog-archived-tag">Archived</span>}
             </div>
             <p>
-              {item.shape} · {item.capacity} {item.capacity === 1 ? 'seat' : 'seats'}
+              {FURNITURE_SHAPE_LABELS[item.shape]} · {item.capacity} {item.capacity === 1 ? 'seat' : 'seats'}
               {item.modelNumber ? ` · Model ${item.modelNumber}` : ''}
             </p>
             <p className="catalog-footprint">
@@ -281,11 +293,11 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
 
   return (
     <section className="furniture-catalog">
-      <div className="page-heading compact">
-        <div className="catalog-heading-copy">
-          <div className="eyebrow">INSTITUTION CATALOG</div>
-          <h1>Furniture / Items</h1>
-          <p>Manage reusable item types for layouts and future surveys.</p>
+      <PageToolbar title="Furniture / Items" actions={
+        <IonButton fill="outline" onClick={() => editItem()}>
+          <IonIcon slot="start" icon={addOutline} /> Add item
+        </IonButton>
+      } />
           <details className="catalog-more-info">
             <summary>More info</summary>
             <div className="catalog-info-content">
@@ -293,15 +305,10 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
                 Administrator-only catalog editor. Changes are shared with everyone who signs in to this demo.
               </div>
               <p className="catalog-photo-note">
-                The optional photo is for the catalog only. Map placement uses the selected shape. Dimensions do not imply an accurate scale before floor-plan calibration.
+                The optional photo appears in the catalog and survey details. Map placement uses the selected shape. Dimensions do not imply an accurate scale before floor-plan calibration.
               </p>
             </div>
           </details>
-        </div>
-        <IonButton className="catalog-add-button" onClick={() => editItem()}>
-          <IonIcon slot="start" icon={addOutline} /> Add item
-        </IonButton>
-      </div>
 
       {editor && !editor.item && renderEditor()}
       {error && <div className="catalog-error" role="alert">{error}</div>}

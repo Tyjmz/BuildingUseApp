@@ -156,7 +156,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           });
           if (saved.error) throw saved.error;
         }
-        setBackend(createSupabaseBackend(supabase));
+        setBackend(createSupabaseBackend(supabase, session.user.id));
         await hydrate();
         if (!active) return;
         setPhase({

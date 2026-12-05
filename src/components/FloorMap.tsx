@@ -38,6 +38,9 @@ type Props = {
 
 const FULL: View = { x: 0, y: 0, w: 550, h: 360 };
 const MIN_W = 110;
+const HOLD_SELECT_MS = 450;
+const HOLD_INDICATOR_DELAY_MS = 200;
+const HOLD_MOVEMENT_TOLERANCE_PX = 6;
 
 const clamp = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
@@ -65,6 +68,11 @@ export default function FloorMap(props: Props) {
 
   const [selectionBox, setSelectionBox] =
     useState<View | null>(null);
+  const [holdIndicator, setHoldIndicator] = useState<{
+    x: number;
+    y: number;
+    active: boolean;
+  } | null>(null);
 
   const [dragDelta, setDragDelta] = useState<Point>({
     x: 0,
@@ -82,6 +90,7 @@ export default function FloorMap(props: Props) {
     moved: boolean;
   }>(null);
   const holdSelectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdIndicatorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const touches = useRef(new Map<number, Point>());
 
@@ -91,19 +100,26 @@ export default function FloorMap(props: Props) {
     anchor: Point;
   }>(null);
 
+  function clearHoldTimers() {
+    if (holdSelectTimer.current !== null) clearTimeout(holdSelectTimer.current);
+    if (holdIndicatorTimer.current !== null) clearTimeout(holdIndicatorTimer.current);
+    holdSelectTimer.current = null;
+    holdIndicatorTimer.current = null;
+  }
+
   useEffect(() => {
     if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
     animationFrame.current = null;
     areaZoom.current = null;
     setView(FULL);
     gesture.current = null;
-    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
-    holdSelectTimer.current = null;
+    setHoldIndicator(null);
+    setSelectionBox(null);
+    clearHoldTimers();
     touches.current.clear();
     pinch.current = null;
     return () => {
-      if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
-      holdSelectTimer.current = null;
+      clearHoldTimers();
       if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
       animationFrame.current = null;
     };
@@ -225,8 +241,8 @@ export default function FloorMap(props: Props) {
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (touches.current.size === 2) {
-      if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
-      holdSelectTimer.current = null;
+      clearHoldTimers();
+      setHoldIndicator(null);
       if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
       animationFrame.current = null;
       setDragDelta({ x: 0, y: 0 });
@@ -279,17 +295,33 @@ export default function FloorMap(props: Props) {
       moved: false
     };
 
-    holdSelectTimer.current = setTimeout(() => {
+    const bounds = e.currentTarget.getBoundingClientRect();
+    const pressX = e.clientX - bounds.left;
+    const pressY = e.clientY - bounds.top;
+    const pointerId = e.pointerId;
+    const indicator = {
+      x: clamp(pressX, 20, bounds.width - 20),
+      y: clamp(pressY >= 58 ? pressY - 38 : pressY + 38, 20, bounds.height - 20),
+      active: false
+    };
+    holdIndicatorTimer.current = setTimeout(() => {
+      holdIndicatorTimer.current = null;
       const current = gesture.current;
-      if (current?.id !== e.pointerId || current.moved) return;
+      if (current?.id === pointerId && !current.moved) setHoldIndicator(indicator);
+    }, HOLD_INDICATOR_DELAY_MS);
+    holdSelectTimer.current = setTimeout(() => {
+      holdSelectTimer.current = null;
+      const current = gesture.current;
+      if (current?.id !== pointerId || current.moved) return;
       current.kind = 'select';
+      setHoldIndicator(indicator => indicator ? { ...indicator, active: true } : null);
       setSelectionBox({
         x: current.start.x,
         y: current.start.y,
         w: 0,
         h: 0
       });
-    }, 450);
+    }, HOLD_SELECT_MS);
   }
 
   function move(e: PointerEvent<SVGSVGElement>) {
@@ -343,13 +375,13 @@ export default function FloorMap(props: Props) {
     if (Math.hypot(
       e.clientX - g.screenStart.x,
       e.clientY - g.screenStart.y
-    ) > 6) {
+    ) > HOLD_MOVEMENT_TOLERANCE_PX) {
       g.moved = true;
       if (animationFrame.current !== null) cancelAnimationFrame(animationFrame.current);
       animationFrame.current = null;
-      if (holdSelectTimer.current) {
-        clearTimeout(holdSelectTimer.current);
-        holdSelectTimer.current = null;
+      if (holdSelectTimer.current !== null) {
+        clearHoldTimers();
+        setHoldIndicator(null);
       }
     }
 
@@ -386,8 +418,8 @@ export default function FloorMap(props: Props) {
   }
 
   function up(e: PointerEvent<SVGSVGElement>) {
-    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
-    holdSelectTimer.current = null;
+    clearHoldTimers();
+    setHoldIndicator(null);
     touches.current.delete(e.pointerId);
 
     if (pinch.current) {
@@ -479,8 +511,8 @@ export default function FloorMap(props: Props) {
   }
 
   function cancel(e: PointerEvent<SVGSVGElement>) {
-    if (holdSelectTimer.current) clearTimeout(holdSelectTimer.current);
-    holdSelectTimer.current = null;
+    clearHoldTimers();
+    setHoldIndicator(null);
     touches.current.delete(e.pointerId);
     gesture.current = null;
     pinch.current = null;
@@ -615,7 +647,7 @@ export default function FloorMap(props: Props) {
                 />
               )}
 
-      <g transform={`scale(${glyphScale})`}>
+      <g transform={`rotate(${item.rotation ?? 0}) scale(${glyphScale})`}>
         {furnitureType?.mapIcon || furnitureType?.shape
           ? <FurnitureGlyph
               shape={furnitureType.shape}
@@ -677,6 +709,31 @@ export default function FloorMap(props: Props) {
           />
         )}
       </svg>
+
+      {holdIndicator && (
+        <div
+          className={`selection-hold-indicator${holdIndicator.active ? ' is-active' : ''}`}
+          style={{ left: holdIndicator.x, top: holdIndicator.y }}
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 40 40">
+            <circle className="selection-hold-track" cx="20" cy="20" r="16" />
+            <circle
+              className="selection-hold-progress"
+              cx="20" cy="20" r="16" pathLength="100"
+              style={{ animationDuration: `${HOLD_SELECT_MS - HOLD_INDICATOR_DELAY_MS}ms` }}
+            />
+            {holdIndicator.active && (
+              <text className="selection-hold-label" x="20" y="20" textAnchor="middle" dominantBaseline="central">
+                Drag
+              </text>
+            )}
+          </svg>
+        </div>
+      )}
+      <span className="selection-hold-status" role="status" aria-live="polite">
+        {holdIndicator?.active ? 'Selection active. Drag across furniture to select.' : ''}
+      </span>
 
       <div
         className="map-zoom-controls"

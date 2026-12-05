@@ -609,6 +609,14 @@ begin
     values ('rls-c-2', 'rls-ws', 'Custom 2', 'circle', 3)
     returning ftype into v_ftype;
   perform rls_test.check('admin: next custom ftype is 1001', v_ftype = 1001);
+  perform rls_test.ok_dml('admin: U-shape', $q$update public.furniture_catalog_items set shape = 'U-shape' where id = 'rls-c-1'$q$);
+  perform rls_test.ok_dml('admin: arc shape', $q$update public.furniture_catalog_items set shape = 'arc' where id = 'rls-c-1'$q$);
+  perform rls_test.ok_dml('admin: bench shape', $q$update public.furniture_catalog_items set shape = 'bench' where id = 'rls-c-1'$q$);
+  perform rls_test.ok_dml('admin: workstation cluster shape', $q$update public.furniture_catalog_items set shape = 'workstation-cluster' where id = 'rls-c-1'$q$);
+  perform rls_test.ok_dml('admin: cog shape', $q$update public.furniture_catalog_items set shape = 'cog' where id = 'rls-c-1'$q$);
+  perform rls_test.ok_dml('admin: star shape', $q$update public.furniture_catalog_items set shape = 'star' where id = 'rls-c-1'$q$);
+  perform rls_test.ok_dml('admin: half-circle shape', $q$update public.furniture_catalog_items set shape = 'half-circle' where id = 'rls-c-1'$q$);
+  perform rls_test.ok_dml('admin: half-oval shape', $q$update public.furniture_catalog_items set shape = 'half-oval' where id = 'rls-c-1'$q$);
   perform rls_test.ok_dml('admin: update catalog item', $q$update public.furniture_catalog_items set name = 'Renamed', color = '#aabbcc' where id = 'rls-c-1'$q$);
   perform rls_test.ok_dml('admin: delete catalog item', $q$delete from public.furniture_catalog_items where workspace_id = 'rls-ws'$q$, 2);
 

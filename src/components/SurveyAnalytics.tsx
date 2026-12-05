@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { IonButton } from '@ionic/react';
+import PageToolbar from './PageToolbar';
+import FurnitureGlyph, { getFurnitureGlyphBounds } from './FurnitureGlyph';
 import type { Survey, Region } from '../services/spaceUseService';
 import { getFurnitureTypes, getRegions } from '../services/spaceUseService';
 import {
@@ -128,6 +131,10 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
     () => buildFurnitureHeatmap(mapSurveys, furnitureTypes),
     [mapSurveys, furnitureTypes]
   );
+  const heatmapItems = new Map(
+    (furnitureHeatmap.referenceSurvey?.furniture ?? []).map(item => [item.id, item])
+  );
+  const typesById = new Map(furnitureTypes.map(type => [type.ftype, type]));
   const flaggedFurniture = useMemo(() => {
     const flags = new Map<string, FurnitureFlag>();
     for (const surveyFloor of new Set(filtered.map(getSurveyFloorScopeKey))) {
@@ -238,25 +245,22 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
 
   if (!surveys.length) {
     return (
-      <section className="analytics-empty">
+      <><PageToolbar title="Survey analytics" /><section className="analytics-empty">
         <h2>No surveys to analyze</h2>
         <p>Complete and save a survey to see floor comparisons, seat usage, and heatmaps.</p>
         {onStartSurvey && <button onClick={onStartSurvey}>Start survey</button>}
-      </section>
+      </section></>
     );
   }
 
   return (
     <div className="analytics-dashboard">
-      <header className="analytics-heading">
-        <div>
-          <h1>Survey analytics</h1>
-          <p>Recorded occupants as a share of available seats across saved survey snapshots.</p>
-        </div>
-        <button onClick={() => exportAnalyticsCSV(stats)} disabled={!filtered.length}>
+      <PageToolbar title="Survey analytics" actions={
+        <IonButton fill="outline" onClick={() => exportAnalyticsCSV(stats)} disabled={!filtered.length}>
           Export CSV
-        </button>
-      </header>
+        </IonButton>
+      } />
+      <p className="analytics-muted">Recorded occupants as a share of available seats across saved survey snapshots.</p>
 
       <div className="analytics-filters">
         <label>
@@ -507,6 +511,10 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
                 />
                 {furnitureHeatmap.furniture.map(item => {
                   const active = selectedFurniture?.id === item.id;
+                  const placement = heatmapItems.get(item.id);
+                  const type = placement ? typesById.get(placement.typeId) : undefined;
+                  const bounds = getFurnitureGlyphBounds(type?.shape, type?.mapIcon);
+                  const scale = 16 / Math.max(bounds.width, bounds.height);
                   return (
                     <g
                       key={item.id}
@@ -524,7 +532,17 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
                       }}
                     >
                       {active && <circle r="13" fill="none" stroke="#173d37" strokeWidth="2" />}
-                      <circle r="8" fill={getFurnitureColor(item)} stroke="#fff" strokeWidth="2" />
+                      {type?.mapIcon && <circle r="10" fill={getFurnitureColor(item)} />}
+                      <g transform={`rotate(${placement?.rotation ?? 0}) scale(${scale})`}>
+                        <FurnitureGlyph
+                          shape={type?.shape}
+                          mapIcon={type?.mapIcon}
+                          fill={getFurnitureColor(item)}
+                          stroke="#fff"
+                          strokeWidth={2}
+                        />
+                      </g>
+                      <circle r="12" fill="transparent" />
                       <title>
                         {item.name}: {item.occupied} occupied / {item.capacity} intended capacity;
                         {' '}{item.extraSeats} extra seats recorded

@@ -28,7 +28,11 @@ export type Floor = {
 };
 export type Region = { id: string; name: string; room: string; points: { x: number; y: number }[] };
 export type SeatRecord = { occupied: boolean; observation?: SeatObservation; activity: string[] };
-export type FurnitureItem = { id: string; x: number; y: number; typeId: number; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
+export type FurnitureItem = { id: string; x: number; y: number; typeId: number; rotation?: number; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
+
+export function rotateFurnitureItem(item: FurnitureItem, degrees: -90 | 90): FurnitureItem {
+  return { ...item, rotation: (((item.rotation ?? 0) + degrees) % 360 + 360) % 360 };
+}
 export type Survey = {
   id: string;
   title: string;

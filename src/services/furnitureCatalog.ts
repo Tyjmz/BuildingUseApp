@@ -6,15 +6,39 @@ export const FURNITURE_SHAPES = [
   'rectangle',
   'square',
   'circle',
+  'half-circle',
   'oval',
+  'half-oval',
   'triangle',
-  'L-shape'
+  'L-shape',
+  'U-shape',
+  'arc',
+  'bench',
+  'workstation-cluster',
+  'cog',
+  'star'
 ] as const;
 
 export const DEFAULT_FURNITURE_COLOR = '#ffffff';
 export const CATALOG_PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 export const MAX_CATALOG_PHOTO_BYTES = 5 * 1024 * 1024;
 export type FurnitureShape = typeof FURNITURE_SHAPES[number];
+export const FURNITURE_SHAPE_LABELS: Record<FurnitureShape, string> = {
+  rectangle: 'Rectangle',
+  square: 'Square',
+  circle: 'Circle',
+  'half-circle': 'Half circle',
+  oval: 'Oval',
+  'half-oval': 'Half oval',
+  triangle: 'Triangle',
+  'L-shape': 'L-shape',
+  'U-shape': 'U-shape',
+  arc: 'Curved / arc',
+  bench: 'Bench',
+  'workstation-cluster': 'Workstation cluster',
+  cog: 'Cog',
+  star: 'Star'
+};
 export type CatalogDimensions = { widthCm: number; depthCm: number };
 export type FurnitureMapIcon = { src: string; width: number; height: number };
 export type FurnitureCatalogItem = {
@@ -52,9 +76,17 @@ export const DEFAULT_FOOTPRINTS: Record<FurnitureShape, CatalogDimensions> = {
   rectangle: { widthCm: 120, depthCm: 60 },
   square: { widthCm: 75, depthCm: 75 },
   circle: { widthCm: 90, depthCm: 90 },
+  'half-circle': { widthCm: 90, depthCm: 45 },
   oval: { widthCm: 120, depthCm: 75 },
+  'half-oval': { widthCm: 120, depthCm: 38 },
   triangle: { widthCm: 90, depthCm: 90 },
-  'L-shape': { widthCm: 120, depthCm: 90 }
+  'L-shape': { widthCm: 120, depthCm: 90 },
+  'U-shape': { widthCm: 180, depthCm: 120 },
+  arc: { widthCm: 150, depthCm: 75 },
+  bench: { widthCm: 150, depthCm: 45 },
+  'workstation-cluster': { widthCm: 160, depthCm: 160 },
+  cog: { widthCm: 120, depthCm: 120 },
+  star: { widthCm: 120, depthCm: 120 }
 };
 
 export function getDefaultFootprint(shape: FurnitureShape): CatalogDimensions {

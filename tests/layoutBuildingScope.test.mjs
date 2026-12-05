@@ -8,6 +8,7 @@ import {
 } from '../src/services/layoutStore.ts';
 import { getSnapshot, hydrate } from '../src/data/store.ts';
 import { useBackend } from './helpers.mjs';
+import { createSurvey, getSavedSurveys, rotateFurnitureItem, saveSurvey, importSurveys } from '../src/services/spaceUseService.ts';
 
 const identity = (floorStableId, buildingId = 'cal-poly-humboldt-library') => ({
   buildingId,
@@ -60,4 +61,31 @@ test('a layout that is not attached to a floor cannot be saved', async () => {
   await useBackend();
   const detached = loadEditableLayout('Floor 1', [], []);
   await assert.rejects(saveLayoutDraft(detached), /not attached to a floor/);
+});
+
+test('individual rotation survives draft, publish, survey save and JSON import', async () => {
+  await useBackend();
+  const original = {
+    id: 'item-1', x: 10, y: 20, typeId: 1,
+    seats: [{ occupied: false, activity: [] }], whiteboard: []
+  };
+  const other = { ...original, id: 'item-2' };
+  const rotated = rotateFurnitureItem(original, -90);
+  assert.equal(rotated.rotation, 270);
+  assert.equal(rotateFurnitureItem(rotated, 90).rotation, 0);
+  assert.equal(original.rotation, undefined);
+  const layout = loadEditableLayout('Floor 1', [], [rotated, other], identity('library-floor-1'));
+  await saveLayoutDraft(layout);
+  assert.equal(loadEditableLayout('Floor 1', [], [], identity('library-floor-1')).furniture[0].rotation, 270);
+  await publishLayout(layout);
+  const published = loadPublishedLayout('Floor 1', identity('library-floor-1'));
+  assert.equal(published.furniture[0].rotation, 270);
+  assert.equal(published.furniture[1].rotation, undefined);
+  const floor = getSnapshot().floors.find(item => item.stableId === 'library-floor-1');
+  const survey = createSurvey('Surveyor', floor, published.furniture);
+  await saveSurvey(survey);
+  assert.equal(getSavedSurveys()[0].furniture[0].rotation, 270);
+  await importSurveys(JSON.stringify({ ...survey, id: 'imported-survey' }));
+  assert.equal(getSavedSurveys().find(item => item.id === 'imported-survey').furniture[0].rotation, 270);
+  assert.equal(getSavedSurveys().find(item => item.id === 'imported-survey').furniture[1].rotation, undefined);
 });

@@ -138,20 +138,8 @@ export default function BuildingManager({
 
       <div className="building-manager-grid">
         <section className="building-manager-card">
-          <h2>Select a building</h2>
-          <label>
-            Current building
-            <select
-              value={selectedBuildingId}
-              onChange={event => onSelectBuilding(event.target.value)}
-              disabled={!buildings.length}
-            >
-              {!buildings.length && <option value="">No buildings yet</option>}
-              {buildings.map(building => (
-                <option key={building.id} value={building.id}>{building.name}</option>
-              ))}
-            </select>
-          </label>
+          <h2>Current building</h2>
+          <p>Use the building selector in the header to switch buildings.</p>
           {selectedBuilding && (
             <div className="managed-floor-list">
               <strong>Floors in {selectedBuilding.name}</strong>

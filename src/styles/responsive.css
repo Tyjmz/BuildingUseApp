@@ -131,21 +131,12 @@
   .page-heading h1 {
     font-size: 24px;
   }
-  .header-date {
-    display: flex;
-    flex: 1 0 100%;
-    text-align: left;
-  }
-  .workspace-building-select {
-    width: 100%;
-    min-width: 0;
-    max-width: 420px;
-  }
   .welcome-card {
     height: auto;
     min-height: 210px;
     padding: 25px 22px;
   }
+
   .welcome-art {
     right: -32%;
     width: 75%;
@@ -190,6 +181,18 @@
   }
   .occupancy-track {
     width: 56px;
+  }
+}
+
+@media (max-width: 640px) {
+  .app-header-content {
+    flex-wrap: wrap;
+    padding: 8px 0;
+  }
+  .header-building-select {
+    order: 3;
+    width: 100%;
+    min-width: 0;
   }
 }
 
@@ -276,7 +279,7 @@
     min-height: 0;
   }
 
-  .main-map-screen {
+  .main-content.main-map-screen {
     box-sizing: border-box;
     width: 100%;
     max-width: none;
@@ -328,7 +331,7 @@
 }
 
 @media (min-width: 761px) and (max-width: 1200px) and (orientation: landscape) {
-  .main-map-screen {
+  .main-content.main-map-screen {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -388,7 +391,7 @@
     min-height: calc(100dvh - var(--app-header-height));
   }
 
-  .main-map-screen {
+  .main-content.main-map-screen {
     display: block;
     height: auto;
     min-height: calc(100vh - var(--app-header-height));
@@ -439,7 +442,7 @@
     padding: 20px 14px 36px;
   }
 
-  .main-map-screen {
+  .main-content.main-map-screen {
     padding: 10px;
   }
 

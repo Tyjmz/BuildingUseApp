@@ -48,7 +48,7 @@ test('floor deletion keeps its database row when Storage cleanup fails and can b
       };
     }
   };
-  const backend = createSupabaseBackend(client);
+  const backend = createSupabaseBackend(client, 'user-1');
 
   await assert.rejects(
     backend.deleteFloor('floor-1'),
@@ -59,4 +59,31 @@ test('floor deletion keeps its database row when Storage cleanup fails and can b
   storageAvailable = true;
   await backend.deleteFloor('floor-1');
   assert.equal(deleteCalls, 1);
+});
+
+test('draft cleanup cannot target a different signed-in user', async () => {
+  let deletes = 0;
+  const client = {
+    auth: {
+      async getSession() {
+        return { data: { session: { user: { id: 'user-2' } } } };
+      }
+    },
+    from(table) {
+      assert.equal(table, 'survey_drafts');
+      return {
+        delete() {
+          return {
+            async eq() {
+              deletes += 1;
+              return { error: null };
+            }
+          };
+        }
+      };
+    }
+  };
+  const backend = createSupabaseBackend(client, 'user-1');
+  await assert.rejects(backend.clearDraft(), /session changed/i);
+  assert.equal(deletes, 0);
 });

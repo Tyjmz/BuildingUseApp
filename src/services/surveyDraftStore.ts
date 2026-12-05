@@ -63,16 +63,26 @@ function enqueueDraftWrite<T>(write: () => Promise<T>): Promise<T> {
 }
 
 export async function saveSurveyDraft(draft: SurveyDraftInput): Promise<SurveyDraft> {
+  const backend = requireBackend();
+  const snapshot = getSnapshot();
   const saved: SurveyDraft = {
     ...structuredClone(draft),
     updatedAt: new Date().toISOString()
   };
-  await enqueueDraftWrite(() => requireBackend().saveDraft(saved));
-  getSnapshot().draft = saved;
+  await enqueueDraftWrite(() => {
+    if (getSnapshot() !== snapshot) throw new Error('The session changed before the draft could be saved.');
+    return backend.saveDraft(saved);
+  });
+  snapshot.draft = saved;
   return saved;
 }
 
 export async function clearSurveyDraft(): Promise<void> {
-  await enqueueDraftWrite(() => requireBackend().clearDraft());
-  getSnapshot().draft = null;
+  const backend = requireBackend();
+  const snapshot = getSnapshot();
+  await enqueueDraftWrite(() => {
+    if (getSnapshot() !== snapshot) throw new Error('The session changed before the draft could be removed.');
+    return backend.clearDraft();
+  });
+  snapshot.draft = null;
 }

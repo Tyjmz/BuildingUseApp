@@ -287,6 +287,23 @@
   font-weight: 400;
 }
 
+.catalog-map-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.catalog-map-preview svg {
+  width: 52px;
+  height: 52px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #f4f8f5;
+}
+
 .catalog-optional {
   color: var(--muted);
   font-weight: 400;

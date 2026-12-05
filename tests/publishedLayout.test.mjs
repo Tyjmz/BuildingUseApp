@@ -40,6 +40,7 @@ test('published layout updates survey geometry while retaining observations for 
       x: 30,
       y: 30,
       typeId: 2,
+      rotation: 90,
       whiteboard: [],
       seats: [
         { occupied: false, observation: 'not-observed', activity: [] },
@@ -62,6 +63,7 @@ test('published layout updates survey geometry while retaining observations for 
   assert.deepEqual(updated.regions, layout.regions);
   assert.deepEqual(updated.furniture.map(item => item.id), ['table-1', 'added-table']);
   assert.equal(updated.furniture[0].x, 30);
+  assert.equal(updated.furniture[0].rotation, 90);
   assert.equal(updated.furniture[0].seats[0].observation, 'occupied');
   assert.deepEqual(updated.furniture[0].seats[0].activity, ['working']);
   assert.deepEqual(updated.furniture[0].seats[1], layout.furniture[0].seats[1]);
