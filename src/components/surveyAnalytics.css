@@ -99,6 +99,38 @@
   min-width: 0;
 }
 
+.outlet-proximity-counts,
+.outlet-proximity-limited {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.outlet-proximity-limited {
+  color: #87530c;
+}
+
+.outlet-proximity-bands {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.outlet-proximity-band {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  background: var(--surface-map);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+}
+
+.outlet-proximity-band span {
+  color: var(--muted);
+}
+
 .analytics-view-tabs {
   display: flex;
   gap: 8px;
@@ -474,5 +506,9 @@
 
   .analytics-area-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .outlet-proximity-bands {
+    grid-template-columns: 1fr;
   }
 }

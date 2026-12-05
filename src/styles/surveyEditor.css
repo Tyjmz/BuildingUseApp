@@ -58,6 +58,17 @@
   color: #64736d;
   font-size: 9px;
 }
+.survey-outlet-access {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: #52625b;
+  font-size: 12px;
+}
+.survey-outlet-access input {
+  margin: 0;
+}
 .editor-meta ion-icon {
   font-size: 15px;
   color: #729589;

@@ -13,6 +13,7 @@ import {
   buildAnalytics,
   buildAreaReadings,
   buildFurnitureHeatmap,
+  buildOutletProximity,
   exportAnalyticsCSV,
   filterSurveys,
   getSurveyFloorLabel,
@@ -130,6 +131,10 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
   const furnitureHeatmap = useMemo(
     () => buildFurnitureHeatmap(mapSurveys, furnitureTypes),
     [mapSurveys, furnitureTypes]
+  );
+  const outletProximity = useMemo(
+    () => buildOutletProximity(mapSurveys),
+    [mapSurveys]
   );
   const heatmapItems = new Map(
     (furnitureHeatmap.referenceSurvey?.furniture ?? []).map(item => [item.id, item])
@@ -321,6 +326,82 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
         Rates divide recorded occupants by total available seats, including seats not observed.
         They may exceed 100% when an item is overcrowded. Surveys with no observed seats show no rate.
       </p>
+
+      <section className="analytics-panel outlet-proximity-panel">
+        <h3>Outlet proximity · {mapFloor ?? 'No floor'}</h3>
+        <p className="analytics-muted">
+          Survey coverage: {outletProximity.totalSurveys} total · {outletProximity.eligibleSurveys} eligible ·{' '}
+          {outletProximity.missingSnapshotSurveys} missing outlet snapshot ·{' '}
+          {outletProximity.knownEmptySurveys} known-empty snapshot ·{' '}
+          {outletProximity.noUsableOutletSurveys} with no usable outlets ·{' '}
+          {outletProximity.malformedOutletSurveys} malformed snapshots ({outletProximity.malformedOutlets} invalid outlet records).
+        </p>
+        {outletProximity.availability === 'no-surveys' ? (
+          <p className="analytics-muted">No filtered survey snapshots are available for this floor.</p>
+        ) : outletProximity.availability === 'unavailable' ? (
+          <p className="analytics-muted">
+            Outlet data is unavailable in every filtered survey snapshot.
+          </p>
+        ) : outletProximity.availability === 'none' ? (
+          <p className="analytics-muted">
+            Every filtered snapshot records a known-empty outlet list.
+          </p>
+        ) : outletProximity.availability === 'no-usable-outlets' ? (
+          <p className="analytics-muted">
+            No usable outlet records could be analyzed in these filtered snapshots; proximity cannot be compared.
+          </p>
+        ) : outletProximity.availability === 'malformed' ? (
+          <p className="analytics-muted">
+            Outlet data is malformed in every filtered snapshot, so no proximity comparison is possible.
+          </p>
+        ) : outletProximity.availability === 'mixed' ? (
+          <p className="analytics-muted">
+            No snapshots are eligible for proximity analysis. The counts above distinguish unavailable,
+            known-empty, no-usable-outlet, and malformed snapshots.
+          </p>
+        ) : (
+          <>
+            <p className="analytics-muted">
+              Aggregates all eligible filtered surveys for this floor, using each survey’s own outlet
+              snapshot and furniture positions. Bands use straight-line distance from each furniture
+              marker to its nearest usable outlet: 0–50, &gt;50–100, and &gt;100 floor-map coordinate
+              units (not physical units).
+              Each observed seat is assigned its furniture marker’s location; unobserved seats and
+              room/extra occupants are excluded. Non-finite furniture positions are excluded from
+              bands. Results are descriptive associations, not evidence that outlet proximity causes
+              occupancy differences.
+            </p>
+            <p className="outlet-proximity-counts">
+              Across outlet snapshots: {outletProximity.usableOutlets} usable · {outletProximity.notWorkingOutlets} not working ·{' '}
+              {outletProximity.unknownOutlets} unknown outlets · {outletProximity.observedSeats} eligible observed seats.
+            </p>
+            {outletProximity.malformedOutletSurveys > 0 && (
+              <p className="outlet-proximity-limited" role="note">
+                Incomplete outlet data: malformed snapshots/records were excluded; see coverage counts above.
+              </p>
+            )}
+            {outletProximity.excludedObservedSeats > 0 && (
+              <p className="outlet-proximity-limited" role="note">
+                {outletProximity.excludedObservedSeats} observed seats excluded from bands because their furniture positions are not finite.
+              </p>
+            )}
+            {outletProximity.observedSeats < 10 && (
+              <p className="outlet-proximity-limited" role="note">
+                Limited data: fewer than 10 positioned observed seats across eligible snapshots; interpret band rates cautiously.
+              </p>
+            )}
+            <div className="outlet-proximity-bands">
+              {outletProximity.bands.map(band => (
+                <div className="outlet-proximity-band" key={band.id}>
+                  <strong>{band.label}</strong>
+                  <span>{band.occupiedSeats} / {band.observedSeats} occupied / observed</span>
+                  <span>{band.rate === null ? 'No observed seats' : `${band.rate}% occupied`}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
 
       <div className="analytics-columns">
         {rankings('Floor comparison', stats.floors, 20)}

@@ -89,6 +89,7 @@ export default function App() {
   const [floorPlanError, setFloorPlanError] = useState('');
   const [publishedLayouts, setPublishedLayouts] = useState<Record<string, LayoutDocument>>({});
   const [activeSurvey, setActiveSurvey] = useState<Survey | null>(null);
+  const [showOutlets, setShowOutlets] = useState(false);
   const [furniture, setFurniture] = useState<FurnitureItem[]>([]);
   const [selectedFurnitureIds, setSelectedFurnitureIds] = useState<string[]>([]);
   const [selectedRegion, setSelectedRegion] = useState<string>();
@@ -275,14 +276,16 @@ export default function App() {
           layoutId: published.id,
           layoutVersion: published.version,
           regions: published.regions,
-          furniture: published.furniture
+          furniture: published.furniture,
+          outlets: published.outlets
         }
       : getActiveFloorLayout(targetFloor);
     return {
       ...createSurvey(surveyor, targetFloor, layout.furniture),
       layoutId: layout.layoutId,
       layoutVersion: layout.layoutVersion,
-      regions: structuredClone(layout.regions)
+      regions: structuredClone(layout.regions),
+      outlets: structuredClone(layout.outlets)
     };
   }
 
@@ -305,6 +308,7 @@ export default function App() {
       return;
     }
     const survey = createFloorSurvey(floor);
+    setShowOutlets(false);
     setActiveSurvey(survey);
     setFurniture(survey.furniture);
     setSurveyProgressByFloor({});
@@ -370,6 +374,7 @@ export default function App() {
       return;
     }
     const resumed = structuredClone(draft.survey);
+    setShowOutlets(false);
     const resumedBuildingId = resumed.buildingId ?? DEFAULT_BUILDING_ID;
     if (buildings.some(item => item.id === resumedBuildingId)) {
       setSelectedBuildingId(resumedBuildingId);
@@ -1062,12 +1067,17 @@ export default function App() {
                     <div className="map-toolbar">
                       <div><strong>Floor plan</strong><span className="live-tag"><i/> Live survey</span></div>
                     </div>
+                    <label className="survey-outlet-toggle">
+                      <input type="checkbox" checked={showOutlets} onChange={event => setShowOutlets(event.target.checked)} />
+                      {' '}Show outlets
+                    </label>
                     <FloorMap
                       floorName={floor.name}
                       floorKey={floorProgressKey(floor)}
                       floorPlanSrc={floorPlanSrc}
                       regions={regions}
                       furniture={furniture}
+                      outlets={showOutlets ? activeSurvey?.outlets : undefined}
                       types={furnitureTypes}
                       extraOccupantsByFurniture={activeSurvey?.extraOccupantsByFurniture}
                       selectedRegion={selectedRegion}
@@ -1085,6 +1095,12 @@ export default function App() {
                       }}
                     />
                     {floorPlanError && <p className="building-manager-error" role="alert">{floorPlanError}</p>}
+                    {showOutlets && !activeSurvey?.outlets && (
+                      <p role="status">Outlet data is unavailable for this survey.</p>
+                    )}
+                    {showOutlets && activeSurvey?.outlets && (
+                      <p className="survey-outlet-legend">Outlets: green = usable, crossed red = not working, ? = unknown.</p>
+                    )}
                     <div className="map-foot">
                       <span><i className="legend-region"/> Space areas <b>{regions.length}</b></span>
                       <span><i className="legend-furniture"/> Furniture <b>{furniture.length}</b></span>
@@ -1576,6 +1592,17 @@ function FurnitureEditor({
           </div>
         </>
       )}
+      <label className="survey-outlet-access">
+        <input
+          type="checkbox"
+          checked={item.hasOutletAccess === true}
+          onChange={event => {
+            const hasOutletAccess = event.target.checked;
+            onUpdate(current => ({ ...current, hasOutletAccess }));
+          }}
+        />
+        Has access to an outlet
+      </label>
       <div className="editor-meta">
         <IonIcon icon={chairIcon} />
         <span>

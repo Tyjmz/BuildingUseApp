@@ -4,9 +4,17 @@ import type { PointerEvent } from 'react';
 import type {
   FurnitureItem,
   FurnitureType,
+  Outlet,
   Region
 } from '../services/spaceUseService';
 import { getSeatObservation } from '../services/seatObservation';
+import OutletGlyph from './OutletGlyph';
+import SelectionHoldIndicator, {
+  HOLD_INDICATOR_DELAY_MS,
+  HOLD_MOVEMENT_TOLERANCE_PX,
+  HOLD_SELECT_MS,
+  type HoldIndicator
+} from './SelectionHoldIndicator';
 import FurnitureGlyph, {
   getFurnitureGlyphBounds,
   getFurnitureLabelColor
@@ -21,6 +29,7 @@ type Props = {
   floorPlanSrc?: string;
   regions: Region[];
   furniture: FurnitureItem[];
+  outlets?: Outlet[];
   types: FurnitureType[];
   extraOccupantsByFurniture?: Record<string, number>;
   selectedRegion?: string;
@@ -38,9 +47,6 @@ type Props = {
 
 const FULL: View = { x: 0, y: 0, w: 550, h: 360 };
 const MIN_W = 110;
-const HOLD_SELECT_MS = 450;
-const HOLD_INDICATOR_DELAY_MS = 200;
-const HOLD_MOVEMENT_TOLERANCE_PX = 6;
 
 const clamp = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
@@ -68,11 +74,7 @@ export default function FloorMap(props: Props) {
 
   const [selectionBox, setSelectionBox] =
     useState<View | null>(null);
-  const [holdIndicator, setHoldIndicator] = useState<{
-    x: number;
-    y: number;
-    active: boolean;
-  } | null>(null);
+  const [holdIndicator, setHoldIndicator] = useState<HoldIndicator | null>(null);
 
   const [dragDelta, setDragDelta] = useState<Point>({
     x: 0,
@@ -699,6 +701,13 @@ export default function FloorMap(props: Props) {
           );
         })}
 
+        {props.outlets?.map(outlet => (
+          <g key={outlet.id} transform={`translate(${outlet.x} ${360 - outlet.y}) scale(${1 / zoomLevel})`} pointerEvents="none">
+            <OutletGlyph status={outlet.status} />
+            <title>Outlet: {outlet.status === 'not-working' ? 'not working' : outlet.status}</title>
+          </g>
+        ))}
+
         {selectionBox && (
           <rect
             className="selection-box"
@@ -710,30 +719,7 @@ export default function FloorMap(props: Props) {
         )}
       </svg>
 
-      {holdIndicator && (
-        <div
-          className={`selection-hold-indicator${holdIndicator.active ? ' is-active' : ''}`}
-          style={{ left: holdIndicator.x, top: holdIndicator.y }}
-          aria-hidden="true"
-        >
-          <svg viewBox="0 0 40 40">
-            <circle className="selection-hold-track" cx="20" cy="20" r="16" />
-            <circle
-              className="selection-hold-progress"
-              cx="20" cy="20" r="16" pathLength="100"
-              style={{ animationDuration: `${HOLD_SELECT_MS - HOLD_INDICATOR_DELAY_MS}ms` }}
-            />
-            {holdIndicator.active && (
-              <text className="selection-hold-label" x="20" y="20" textAnchor="middle" dominantBaseline="central">
-                Drag
-              </text>
-            )}
-          </svg>
-        </div>
-      )}
-      <span className="selection-hold-status" role="status" aria-live="polite">
-        {holdIndicator?.active ? 'Selection active. Drag across furniture to select.' : ''}
-      </span>
+      <SelectionHoldIndicator indicator={holdIndicator} />
 
       <div
         className="map-zoom-controls"

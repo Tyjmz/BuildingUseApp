@@ -28,7 +28,8 @@ export type Floor = {
 };
 export type Region = { id: string; name: string; room: string; points: { x: number; y: number }[] };
 export type SeatRecord = { occupied: boolean; observation?: SeatObservation; activity: string[] };
-export type FurnitureItem = { id: string; x: number; y: number; typeId: number; rotation?: number; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
+export type FurnitureItem = { id: string; x: number; y: number; typeId: number; rotation?: number; hasOutletAccess?: boolean; seats: SeatRecord[]; roomOccupants?: number; whiteboard: string[] };
+export type Outlet = { id: string; x: number; y: number; status: 'usable' | 'not-working' | 'unknown' };
 
 export function rotateFurnitureItem(item: FurnitureItem, degrees: -90 | 90): FurnitureItem {
   return { ...item, rotation: (((item.rotation ?? 0) + degrees) % 360 + 360) % 360 };
@@ -50,6 +51,7 @@ export type Survey = {
   layoutId?: string;
   layoutVersion?: number;
   regions?: Region[];
+  outlets?: Outlet[];
 };
 
 export function applyPublishedLayoutToSurvey(
@@ -59,6 +61,7 @@ export function applyPublishedLayoutToSurvey(
     version: number;
     regions: Region[];
     furniture: FurnitureItem[];
+    outlets?: Outlet[];
   }
 ): Survey {
   const existingFurniture = new Map(
@@ -73,6 +76,9 @@ export function applyPublishedLayoutToSurvey(
       seats: item.seats.map((seat, index) =>
         structuredClone(existing.seats[index] ?? seat)
       ),
+      ...(existing.hasOutletAccess !== undefined || item.hasOutletAccess !== undefined
+        ? { hasOutletAccess: existing.hasOutletAccess ?? item.hasOutletAccess }
+        : {}),
       roomOccupants: existing.roomOccupants ?? item.roomOccupants,
       whiteboard: structuredClone(existing.whiteboard ?? item.whiteboard)
     };
@@ -88,6 +94,7 @@ export function applyPublishedLayoutToSurvey(
     layoutId: layout.id,
     layoutVersion: layout.version,
     regions: structuredClone(layout.regions),
+    outlets: structuredClone(layout.outlets),
     furniture,
     extraOccupantsByFurniture
   };
@@ -319,7 +326,8 @@ export function getActiveFloorLayout(floor: Floor) {
       layoutId: published.id,
       layoutVersion: published.version,
       regions: structuredClone(published.regions),
-      furniture: structuredClone(published.furniture)
+      furniture: structuredClone(published.furniture),
+      outlets: structuredClone(published.outlets)
     };
   }
 
@@ -327,6 +335,7 @@ export function getActiveFloorLayout(floor: Floor) {
     layoutId: undefined,
     layoutVersion: undefined,
     regions: floor.isBuiltIn ? getRegions(floor.name) : [],
+    outlets: undefined,
     furniture: structuredClone(
       floor.isBuiltIn ? getInitialFurniture(floor.name) : []
     )

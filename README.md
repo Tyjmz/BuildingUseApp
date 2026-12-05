@@ -51,14 +51,18 @@ Admins can permanently delete buildings and floors from **Buildings & floors** b
 
 New surveys include building and floor IDs and names, and keep their layout snapshot.
 
-Layout Builder rotates each selected furniture item independently in 90-degree steps. Rotation is stored as clockwise degrees in the item's optional `rotation` field in layout and survey JSON; older records without it render at 0 degrees. The same orientation appears in survey maps and the furniture heatmap.
+Layout Builder supports the survey map's press-and-hold box selection (or Shift-drag) to select furniture, then move or delete the selection together. It rotates each selected furniture item independently in 90-degree steps. Rotation is stored as clockwise degrees in the item's optional `rotation` field in layout and survey JSON; older records without it render at 0 degrees. The same orientation appears in survey maps and the furniture heatmap.
+
+Layout Builder's **Place Outlet** tool adds independent outlet markers. Select and drag a marker to move it, set its status, or delete it; save and publish the layout to use it in surveys. **Show outlets** toggles markers in both Layout Builder and surveys without changing outlet data or observations; choosing Place Outlet shows them again. For an older layout without outlet mapping, add outlets or explicitly confirm that there are none. Surveys retain the published outlet snapshot. Older surveys without a snapshot cannot be analyzed for outlet proximity.
+
+Floor plans have no real-world calibration. Outlet proximity uses straight-line relative map distances from furniture positions to usable outlets, not feet or meters, walking routes, or individual seat positions. Its occupancy rates count occupied observed seats over all observed seats; not-observed seats and additional unassigned occupants are excluded. Results are associations, not evidence that outlets cause seating choices.
 
 ## Main workflows
 
 1. Sign in with an approved Google account.
 2. Start or resume a survey, choose a floor, select an area or furniture marker, and record each seat as not observed, unoccupied, or occupied.
 3. Save, review, export, or compare surveys.
-4. Open Layout Builder to place or remove furniture and save the selected building's floor layout.
+4. Open Layout Builder to manage furniture and outlets and save the selected building's floor layout.
 5. As an admin, open **Furniture / Items** to create and manage shared item definitions.
 6. Open **Buildings & floors** under Tools to create a building or add a named floor and its plan.
 7. Open **Import local data** to copy anything saved in this browser by an older version into the shared workspace.

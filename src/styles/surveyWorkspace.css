@@ -27,6 +27,18 @@
 .survey-workspace > .map-panel {
   border-right: 1px solid var(--line);
 }
+.survey-outlet-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 17px;
+  font-size: 13px;
+}
+.survey-outlet-legend {
+  margin: 0;
+  padding: 6px 17px;
+  font-size: 12px;
+}
 .map-toolbar {
   height: 56px;
   display: flex;
