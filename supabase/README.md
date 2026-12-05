@@ -5,8 +5,8 @@ Access is limited to an email allowlist stored in `private.allowed_emails`. Row 
 ## Manual steps
 
 1. **Create a Supabase project** (free tier is fine). Teammates do **not** need to be Supabase org members; they only sign in to the app with Google.
-2. **Run the migrations in order** in the SQL editor: `migrations/0001_schema.sql`, `0002_rls.sql`, `0003_auth_hook.sql`. They are idempotent.
-3. **Allowlist**: copy `allowlist.example.sql` to `allowlist.local.sql` (gitignored), fill in real **lowercase** addresses and roles (`admin` / `member`), and run it in the SQL editor. Run it again whenever the list changes.
+2. **Run the migrations in order** in the SQL editor: `migrations/0001_schema.sql`, `0002_rls.sql`, `0003_auth_hook.sql`, and `0004_manage_users.sql`. They are idempotent. The fourth migration makes all currently approved demo users admins and adds the `add_allowed_email` RPC, which permits only an authenticated, currently approved admin to add a normalized email.
+3. **Allowlist**: before users can sign in for the first time, copy `allowlist.example.sql` to `allowlist.local.sql` (gitignored), replace the placeholders with real addresses, and run it in the SQL editor. All approved demo users must have role `admin`. After signing in, they can use **Manage users** to add people one at a time; it does not create auth accounts or send email.
 4. **Google Cloud OAuth client**: create a Web OAuth client with authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`.
 5. **Authentication > Providers**: enable **Google** (paste the client ID/secret there), and **disable Email** (turn off email signups).
    - Humboldt's Google Workspace may require a Workspace admin to allow/trust the OAuth app before campus accounts can sign in.
