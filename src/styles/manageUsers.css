@@ -1,29 +1,40 @@
 .manage-users {
-  width: min(100%, 760px);
+  width: min(100%, 980px);
 }
 
 .manage-users-card {
   display: grid;
-  gap: 10px;
+  gap: 12px;
+  margin-bottom: 30px;
   padding: 22px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--surface);
 }
 
-.manage-users-card > label {
+.manage-users-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 190px auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.manage-users-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.manage-users-field > label {
   color: var(--text-heading);
   font-size: 13px;
   font-weight: 700;
 }
 
-.manage-users-form-row {
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-}
-
-.manage-users-form-row ion-input {
+.manage-users-field ion-input,
+.manage-users-field ion-select,
+.manage-user-edit-input,
+.manage-user-edit-select {
   min-width: 0;
   min-height: 44px;
   border: 1px solid var(--border-control);
@@ -34,8 +45,8 @@
   color: var(--ink);
 }
 
-.manage-users-form-row ion-button {
-  flex: 0 0 auto;
+.manage-users-fields > ion-button {
+  height: 44px;
   margin: 0;
 }
 
@@ -45,12 +56,38 @@
   font-size: 12px;
 }
 
-.manage-users-help {
+.manage-users-help,
+.manage-users-list-heading p {
   color: var(--muted);
+}
+
+.manage-users-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.manage-users-list-heading h2 {
+  margin: 0 0 5px;
+  color: var(--text-heading);
+  font-size: 18px;
+}
+
+.manage-users-list-heading p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.manage-users-list-heading ion-button {
+  flex: 0 0 auto;
+  margin: 0;
 }
 
 .manage-users-feedback {
   padding: 10px 12px;
+  margin-bottom: 12px;
   border-radius: 8px;
 }
 
@@ -66,13 +103,111 @@
   color: #8a3829;
 }
 
+.manage-users-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.manage-users-table {
+  width: 100%;
+  min-width: 660px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.manage-users-table th,
+.manage-users-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.manage-users-table th {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.manage-users-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.manage-users-table td:first-child {
+  overflow-wrap: anywhere;
+}
+
+.manage-user-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #f1f3f2;
+  color: #687671;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.manage-user-status.active {
+  background: #eaf4f0;
+  color: #176b5e;
+}
+
+.manage-user-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.manage-user-actions ion-button {
+  margin: 0 0 0 4px;
+}
+
+.manage-user-edit-input,
+.manage-user-edit-select {
+  min-height: 38px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 700px) {
+  .manage-users-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(125px, 0.6fr);
+  }
+
+  .manage-users-fields > ion-button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
 @media (max-width: 520px) {
   .manage-users-card {
     padding: 16px;
   }
 
-  .manage-users-form-row {
-    align-items: stretch;
-    flex-direction: column;
+  .manage-users-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .manage-users-fields > ion-button {
+    grid-column: auto;
+    justify-self: stretch;
+  }
+
+  .manage-users-list-heading {
+    align-items: flex-start;
   }
 }
