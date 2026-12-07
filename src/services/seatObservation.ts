@@ -32,15 +32,21 @@ export function toggleSeatObservation<T extends SeatLike>(seat: T): T {
   );
 }
 
-export function toggleSeatObservationRange<T extends SeatLike>(
+export function toggleSeatObservationAt<T extends SeatLike>(
   seats: T[],
-  throughIndex: number
+  index: number
 ): T[] {
-  const observation =
-    getSeatObservation(seats[throughIndex]) === 'occupied' ? 'unoccupied' : 'occupied';
+  const selectedSeat = seats[index];
+  if (!selectedSeat) return seats;
 
-  return seats.map((seat, index) =>
-    index <= throughIndex ? setSeatObservation(seat, observation) : seat
+  if (getSeatObservation(selectedSeat) === 'occupied') {
+    return seats.map((seat, seatIndex) =>
+      seatIndex === index ? setSeatObservation(seat, 'unoccupied') : seat
+    );
+  }
+
+  return seats.map((seat, seatIndex) =>
+    seatIndex <= index ? setSeatObservation(seat, 'occupied') : seat
   );
 }
 
@@ -48,13 +54,23 @@ export function adjustSurveyItemOccupancy<T extends SeatLike>(
   seats: T[],
   extraOccupants: number,
   direction: -1 | 1,
+  capacity = seats.length,
+  createSeat?: () => T,
 ): { seats: T[]; extraOccupants: number } {
   const currentExtraOccupants = Math.max(0, Math.floor(extraOccupants));
+  const baselineCapacity = Math.max(0, Math.floor(capacity));
 
   if (direction === 1) {
     const availableIndex = seats.findIndex(
       seat => getSeatObservation(seat) !== 'occupied'
     );
+    if (availableIndex === -1 && createSeat) {
+      return {
+        seats: [...seats, setSeatObservation(createSeat(), 'occupied')],
+        extraOccupants: currentExtraOccupants
+      };
+    }
+
     if (availableIndex === -1) {
       return { seats, extraOccupants: currentExtraOccupants + 1 };
     }
@@ -82,10 +98,20 @@ export function adjustSurveyItemOccupancy<T extends SeatLike>(
     return { seats, extraOccupants: currentExtraOccupants };
   }
 
+  const updatedSeats = seats.map((seat, index) =>
+    index === occupiedIndex ? setSeatObservation(seat, 'unoccupied') : seat
+  );
+  if (createSeat) {
+    while (
+      updatedSeats.length > baselineCapacity &&
+      getSeatObservation(updatedSeats[updatedSeats.length - 1]) !== 'occupied'
+    ) {
+      updatedSeats.pop();
+    }
+  }
+
   return {
-    seats: seats.map((seat, index) =>
-      index === occupiedIndex ? setSeatObservation(seat, 'unoccupied') : seat
-    ),
+    seats: updatedSeats,
     extraOccupants: currentExtraOccupants
   };
 }
@@ -100,4 +126,8 @@ export function countSeatObservations(seats: SeatLike[]) {
     },
     { occupied: 0, observed: 0 }
   );
+}
+
+export function isOverCapacity(occupantCount: number, capacity: number): boolean {
+  return occupantCount > capacity;
 }

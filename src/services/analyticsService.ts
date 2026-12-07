@@ -1,5 +1,6 @@
-import type { Survey, Region, FurnitureType, FurnitureItem, Outlet } from './spaceUseService';
+import type { Survey, FurnitureType, FurnitureItem, Outlet } from './spaceUseService';
 import { getSeatObservation } from './seatObservation.ts';
+import { findSmallestContainingRegion } from './mapGeometry.ts';
 
 export type Usage = {
   id: string;
@@ -9,6 +10,9 @@ export type Usage = {
   observed: number;
   unobserved: number;
   seats: number;
+  roomOccupants: number;
+  extraOccupants: number;
+  coverage: number | null;
   rate: number | null;
   samples: number;
 };
@@ -28,13 +32,14 @@ export type FurnitureHeatSpot = {
   name: string;
   x: number;
   y: number;
-  capacity: number;
-  seatCount: number;
   occupied: number;
-  extraSeats: number;
-  occupiedExcess: number;
-  previousAverage: number | null;
-  previousSamples: number;
+  observed: number;
+  seats: number;
+  roomOccupants: number;
+  extraOccupants: number;
+  coverage: number | null;
+  rate: number | null;
+  sessions: number;
 };
 
 export type FurnitureHeatmap = {
@@ -69,7 +74,10 @@ export type OutletProximity = {
   bands: OutletProximityBand[];
 };
 
-type UsageCounts = Pick<Usage, 'occupied' | 'observed' | 'unobserved'>;
+type UsageCounts = Pick<
+  Usage,
+  'occupied' | 'observed' | 'unobserved' | 'roomOccupants' | 'extraOccupants'
+>;
 
 type SurveyFilters = {
   floor: string | null;
@@ -80,11 +88,17 @@ type SurveyFilters = {
 };
 
 export function getSurveyFloorScopeKey(
-  survey: Pick<Survey, 'buildingId' | 'floorStableId' | 'floorId' | 'floorName'>
+  survey: Pick<Survey, 'buildingId' | 'buildingName' | 'floorStableId' | 'floorId' | 'floorName'>
 ): string {
-  return survey.buildingId && survey.floorStableId
-    ? `${survey.buildingId}:${survey.floorStableId}`
-    : survey.floorName;
+  if (survey.buildingId && survey.floorStableId) {
+    return `${survey.buildingId}:${survey.floorStableId}`;
+  }
+  const buildingScope = survey.buildingId
+    ? `id:${survey.buildingId}`
+    : `name:${survey.buildingName ?? 'unknown'}`;
+  const floorScope = survey.floorStableId
+    ?? `legacy:${String(survey.floorId)}:${survey.floorName}`;
+  return `${buildingScope}:${floorScope}`;
 }
 
 export function getSurveyFloorLabel(
@@ -93,8 +107,11 @@ export function getSurveyFloorLabel(
   return survey.buildingName ? `${survey.buildingName} · ${survey.floorName}` : survey.floorName;
 }
 
-const calculateOccupancyRate = (occupants: number, seats: number) =>
-  seats ? Math.round(100 * occupants / seats) : null;
+const calculateOccupancyRate = (occupied: number, observed: number) =>
+  observed ? Math.round(100 * occupied / observed) : null;
+
+const calculateCoverage = (observed: number, seats: number) =>
+  seats ? Math.round(100 * observed / seats) : null;
 
 function isOutletRecord(value: unknown): value is Outlet {
   if (!value || typeof value !== 'object') return false;
@@ -167,56 +184,19 @@ function createEmptyUsage(id: string, name: string, floor: string): Usage {
     observed: 0,
     unobserved: 0,
     seats: 0,
+    roomOccupants: 0,
+    extraOccupants: 0,
+    coverage: null,
     rate: null,
     samples: 0
   };
-}
-
-function isInsideRegion(x: number, y: number, region: Region): boolean {
-  let isInside = false;
-  for (let i = 0, j = region.points.length - 1; i < region.points.length; j = i++) {
-    const currentPoint = region.points[i];
-    const previousPoint = region.points[j];
-    if ((currentPoint.y > y) !== (previousPoint.y > y)) {
-      const crossingX = (previousPoint.x - currentPoint.x) *
-        (y - currentPoint.y) / (previousPoint.y - currentPoint.y) +
-        currentPoint.x;
-      if (x < crossingX) isInside = !isInside;
-    }
-  }
-  return isInside;
-}
-
-function polygonArea(region: Region): number {
-  return region.points.reduce((sum, point, index, points) => {
-    const nextPoint = points[(index + 1) % points.length];
-    return sum + point.x * nextPoint.y - nextPoint.x * point.y;
-  }, 0) / 2;
-}
-
-function findSmallestContainingRegion(
-  x: number,
-  y: number,
-  regions: Region[]
-): Region | undefined {
-  let smallestRegion: Region | undefined;
-  for (const region of regions) {
-    if (
-      isInsideRegion(x, y, region) &&
-      (!smallestRegion ||
-        Math.abs(polygonArea(region)) < Math.abs(polygonArea(smallestRegion)))
-    ) {
-      smallestRegion = region;
-    }
-  }
-  return smallestRegion;
 }
 
 function getFurnitureName(
   item: FurnitureItem,
   namesByTypeId: Map<number, string>
 ): string {
-  return namesByTypeId.get(item.typeId) ?? item.id;
+  return namesByTypeId.get(item.typeId) ?? `Furniture type ${item.typeId}`;
 }
 
 function getFurnitureUsageCounts(
@@ -232,11 +212,11 @@ function getFurnitureUsageCounts(
   }
 
   return {
-    occupied: occupiedSeats +
-      Number(item.roomOccupants ?? 0) +
-      Number(survey.extraOccupantsByFurniture?.[item.id] ?? 0),
+    occupied: occupiedSeats,
     observed: observedSeats,
-    unobserved: item.seats.length - observedSeats
+    unobserved: item.seats.length - observedSeats,
+    roomOccupants: Number(item.roomOccupants ?? 0),
+    extraOccupants: Number(survey.extraOccupantsByFurniture?.[item.id] ?? 0)
   };
 }
 
@@ -245,17 +225,22 @@ function addUsage(
   id: string,
   name: string,
   floor: string,
-  counts: UsageCounts
+  counts: UsageCounts,
+  sampledIds: Set<string>
 ): void {
   const usage = usageById.get(id) ?? createEmptyUsage(id, name, floor);
   usage.occupied += counts.occupied;
   usage.observed += counts.observed;
   usage.unobserved += counts.unobserved;
   usage.seats += counts.observed + counts.unobserved;
-  usage.samples += 1;
+  usage.roomOccupants += counts.roomOccupants;
+  usage.extraOccupants += counts.extraOccupants;
+  if (!sampledIds.has(id)) usage.samples += 1;
+  sampledIds.add(id);
   usage.rate = usage.observed
-    ? calculateOccupancyRate(usage.occupied, usage.seats)
+    ? calculateOccupancyRate(usage.occupied, usage.observed)
     : null;
+  usage.coverage = calculateCoverage(usage.observed, usage.seats);
   usageById.set(id, usage);
 }
 
@@ -269,8 +254,7 @@ function sortUsage(usages: Iterable<Usage>): Usage[] {
 
 export function buildAnalytics(
   surveys: Survey[],
-  fallbackRegions: (floor: string) => Region[],
-  furnitureTypes: Pick<FurnitureType, 'ftype' | 'name'>[] = []
+  furnitureTypes: Pick<FurnitureType, 'ftype' | 'name' | 'catalogTypeId'>[] = []
 ): Analytics {
   const floors = new Map<string, Usage>();
   const areas = new Map<string, Usage>();
@@ -280,14 +264,19 @@ export function buildAnalytics(
   const namesByTypeId = new Map(
     furnitureTypes.map(type => [type.ftype, type.name])
   );
+  const catalogTypeIdsByTypeId = new Map(
+    furnitureTypes.map(type => [type.ftype, type.catalogTypeId ?? type.ftype])
+  );
   const total = createEmptyUsage('total', 'All floors', 'All floors');
+  const uniqueSurveys = [...new Map(surveys.map(survey => [survey.id, survey])).values()];
 
-  for (const survey of surveys) {
+  for (const survey of uniqueSurveys) {
     const floorKey = getSurveyFloorScopeKey(survey);
     const floorLabel = getSurveyFloorLabel(survey);
-    const regions = survey.regions ?? fallbackRegions(survey.floorName);
+    const regions = survey.regions ?? [];
+    const sampledIds = new Set<string>();
     for (const region of regions) {
-      const areaId = `${floorKey}|${region.id}`;
+      const areaId = `${floorKey}|region:${region.id}`;
       if (!areas.has(areaId)) {
         areas.set(areaId, createEmptyUsage(areaId, region.name, floorLabel));
       }
@@ -300,45 +289,66 @@ export function buildAnalytics(
       total.observed += itemCounts.observed;
       total.unobserved += itemCounts.unobserved;
       total.seats += item.seats.length;
+      total.roomOccupants += itemCounts.roomOccupants;
+      total.extraOccupants += itemCounts.extraOccupants;
 
       addUsage(
         floors,
         floorKey,
         floorLabel,
         floorLabel,
-        itemCounts
+        itemCounts,
+        sampledIds
       );
+      const catalogTypeId = catalogTypeIdsByTypeId.get(item.typeId) ?? item.typeId;
       addUsage(
         furniture,
-        `${floorKey}|${item.id}`,
+        `${floorKey}|type:${catalogTypeId}`,
         itemName,
         floorLabel,
-        itemCounts
+        itemCounts,
+        sampledIds
       );
 
-      const area = findSmallestContainingRegion(item.x, item.y, regions);
+      const area = findSmallestContainingRegion(item, regions);
       if (area) {
         addUsage(
           areas,
-          `${floorKey}|${area.id}`,
+          `${floorKey}|region:${area.id}`,
           area.name,
           floorLabel,
-          itemCounts
+          itemCounts,
+          sampledIds
+        );
+      } else {
+        addUsage(
+          areas,
+          `${floorKey}|unassigned`,
+          'Unassigned area',
+          floorLabel,
+          itemCounts,
+          sampledIds
         );
       }
 
       for (const [index, seat] of item.seats.entries()) {
         const observation = getSeatObservation(seat);
+        const layoutIdentity = survey.layoutId && survey.layoutVersion !== undefined
+          ? `${survey.layoutId}:${survey.layoutVersion}`
+          : `survey:${survey.id}`;
         addUsage(
           seats,
-          `${floorKey}|${item.id}|${index + 1}`,
+          `${floorKey}|${layoutIdentity}|${item.id}|${index + 1}`,
           `${itemName} · Seat ${index + 1}`,
           floorLabel,
           {
             occupied: Number(observation === 'occupied'),
             observed: Number(observation !== 'not-observed'),
-            unobserved: Number(observation === 'not-observed')
-          }
+            unobserved: Number(observation === 'not-observed'),
+            roomOccupants: 0,
+            extraOccupants: 0
+          },
+          sampledIds
         );
 
         if (observation === 'occupied') {
@@ -354,9 +364,10 @@ export function buildAnalytics(
   }
 
   total.rate = total.observed
-    ? calculateOccupancyRate(total.occupied, total.seats)
+    ? calculateOccupancyRate(total.occupied, total.observed)
     : null;
-  total.samples = surveys.length;
+  total.coverage = calculateCoverage(total.observed, total.seats);
+  total.samples = uniqueSurveys.length;
 
   const activities = [...activityCounts]
     .map(([name, count]) => ({ name, count }))
@@ -369,14 +380,13 @@ export function buildAnalytics(
     seats: sortUsage(seats.values()),
     activities,
     total,
-    surveyCount: surveys.length
+    surveyCount: uniqueSurveys.length
   };
 }
 
 export function buildAreaReadings(
   surveys: Survey[],
   areaId: string,
-  fallbackRegions: (floor: string) => Region[],
   furnitureTypes: Pick<FurnitureType, 'ftype' | 'name' | 'catalogTypeId'>[] = []
 ): Usage[] {
   const readings = new Map<string, Usage>();
@@ -387,12 +397,14 @@ export function buildAreaReadings(
     furnitureTypes.map(type => [type.ftype, type.catalogTypeId ?? type.ftype])
   );
 
-  for (const survey of surveys) {
+  const uniqueSurveys = [...new Map(surveys.map(survey => [survey.id, survey])).values()];
+  for (const survey of uniqueSurveys) {
     const floorKey = getSurveyFloorScopeKey(survey);
     const floorLabel = getSurveyFloorLabel(survey);
-    const regions = survey.regions ?? fallbackRegions(survey.floorName);
+    const regions = survey.regions ?? [];
+    const sampledIds = new Set<string>();
     for (const item of survey.furniture) {
-      const area = findSmallestContainingRegion(item.x, item.y, regions);
+      const area = findSmallestContainingRegion(item, regions);
       if (area?.id !== areaId) continue;
 
       const catalogTypeId = catalogTypeIdsByTypeId.get(item.typeId) ?? item.typeId;
@@ -401,7 +413,8 @@ export function buildAreaReadings(
         `${floorKey}|${catalogTypeId}`,
         getFurnitureName(item, namesByTypeId),
         floorLabel,
-        getFurnitureUsageCounts(survey, item)
+        getFurnitureUsageCounts(survey, item),
+        sampledIds
       );
     }
   }
@@ -413,7 +426,8 @@ export function buildFurnitureHeatmap(
   surveys: Survey[],
   furnitureTypes: FurnitureType[]
 ): FurnitureHeatmap {
-  const datedSurveys = surveys
+  const uniqueSurveys = [...new Map(surveys.map(survey => [survey.id, survey])).values()];
+  const datedSurveys = uniqueSurveys
     .map(survey => ({ survey, timestamp: Date.parse(survey.createdAt) }))
     .filter((entry): entry is { survey: Survey; timestamp: number } =>
       Number.isFinite(entry.timestamp)
@@ -428,43 +442,52 @@ export function buildFurnitureHeatmap(
   const referenceDate = new Date(referenceEntry.timestamp);
   const comparisonSurveys = datedSurveys
     .filter(({ survey, timestamp }) =>
+      Boolean(referenceEntry.survey.layoutId) &&
+      referenceEntry.survey.layoutVersion !== undefined &&
       getSurveyFloorScopeKey(survey) === getSurveyFloorScopeKey(referenceEntry.survey) &&
+      survey.layoutId === referenceEntry.survey.layoutId &&
+      survey.layoutVersion === referenceEntry.survey.layoutVersion &&
       timestamp < referenceEntry.timestamp &&
       timeOfDayDistance(referenceDate, new Date(timestamp)) <= 60
     )
     .map(({ survey }) => survey)
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
-  const capacitiesByTypeId = new Map(
-    furnitureTypes.map(type => [type.ftype, type.seats])
-  );
   const namesByTypeId = new Map(
     furnitureTypes.map(type => [type.ftype, type.name])
   );
 
   const furniture = referenceEntry.survey.furniture.map(item => {
-    const capacity = capacitiesByTypeId.get(item.typeId) ?? item.seats.length;
-    const occupied = getFurnitureUsageCounts(referenceEntry.survey, item).occupied;
-    const previousCounts = comparisonSurveys.flatMap(survey => {
+    const observations = [referenceEntry.survey, ...comparisonSurveys].flatMap(survey => {
       const previousItem = survey.furniture.find(candidate => candidate.id === item.id);
       return previousItem
-        ? [getFurnitureUsageCounts(survey, previousItem).occupied]
+        ? [{ survey, item: previousItem, counts: getFurnitureUsageCounts(survey, previousItem) }]
         : [];
     });
+    const occupied = observations.reduce((sum, reading) => sum + reading.counts.occupied, 0);
+    const observed = observations.reduce((sum, reading) => sum + reading.counts.observed, 0);
+    const seats = observations.reduce((sum, reading) => sum + reading.item.seats.length, 0);
+    const roomOccupants = observations.reduce(
+      (sum, reading) => sum + reading.counts.roomOccupants,
+      0
+    );
+    const extraOccupants = observations.reduce(
+      (sum, reading) => sum + reading.counts.extraOccupants,
+      0
+    );
 
     return {
       id: item.id,
-      name: namesByTypeId.get(item.typeId) ?? 'Furniture',
+      name: namesByTypeId.get(item.typeId) ?? `Furniture type ${item.typeId}`,
       x: item.x,
       y: item.y,
-      capacity,
-      seatCount: item.seats.length,
       occupied,
-      extraSeats: Math.max(0, item.seats.length - capacity),
-      occupiedExcess: Math.max(0, occupied - capacity),
-      previousAverage: previousCounts.length
-        ? previousCounts.reduce((sum, count) => sum + count, 0) / previousCounts.length
-        : null,
-      previousSamples: previousCounts.length
+      observed,
+      seats,
+      roomOccupants,
+      extraOccupants,
+      coverage: calculateCoverage(observed, seats),
+      rate: observed ? calculateOccupancyRate(occupied, observed) : null,
+      sessions: observations.length
     };
   });
 
@@ -605,7 +628,11 @@ export function exportAnalyticsCSV(data: Analytics): void {
     'not_observed',
     'total_seats',
     'rate_percent',
-    'samples'
+    'samples',
+    'observation_coverage_percent',
+    'room_occupants',
+    'additional_occupants',
+    'distinct_survey_sessions'
   ]];
   const usageByLevel = [
     ['floor', data.floors],
@@ -626,6 +653,10 @@ export function exportAnalyticsCSV(data: Analytics): void {
         String(usage.unobserved),
         String(usage.seats),
         usage.rate === null ? 'No data yet' : String(usage.rate),
+        String(usage.samples),
+        usage.coverage === null ? 'No data yet' : String(usage.coverage),
+        String(usage.roomOccupants),
+        String(usage.extraOccupants),
         String(usage.samples)
       ]);
     }

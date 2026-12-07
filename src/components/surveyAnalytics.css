@@ -161,8 +161,37 @@
   margin: 0 0 15px;
 }
 
+.analytics-ranking-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: clamp(250px, 38vh, 340px);
+}
+
+.analytics-ranking-list {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 6px;
+}
+
+.analytics-ranking-list:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.analytics-sample-warning {
+  color: #87530c;
+  font-weight: var(--font-weight-semibold);
+}
+
 .analytics-rank {
   margin-bottom: 15px;
+}
+
+.analytics-ranking-list .analytics-rank:last-child {
+  margin-bottom: 0;
 }
 
 .analytics-rank-flagged {
@@ -470,7 +499,8 @@
 }
 
 .analytics-no-data-row > span {
-  flex: 0 0 auto;
+  flex: 0 1 50%;
+  min-width: 0;
   text-align: right;
 }
 

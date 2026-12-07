@@ -170,18 +170,55 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+}
+
+.header-account-trigger {
+  --padding-start: 4px;
+  --padding-end: 4px;
+  --color: #76847f;
+  --background-hover: #f7f9f7;
+  --border-radius: 999px;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+}
+
+.header-account-trigger > ion-icon {
   font-size: 13px;
-  color: #53615d;
+  margin-inline-start: 5px;
 }
-.header-user button {
-  border: 0;
-  background: none;
-  color: #76847f;
-  font-size: 18px;
-  padding: 7px;
-  cursor: pointer;
+
+ion-popover.header-account-popover {
+  --width: 180px;
+  --offset-y: 6px;
+  --backdrop-opacity: 0;
+  --background: var(--surface);
+  --border-radius: 8px;
+  --box-shadow: 0 8px 24px #173d3726;
 }
+
+ion-popover.header-account-popover::part(content) {
+  border: 1px solid var(--line);
+}
+
+ion-popover.header-account-popover ion-content {
+  --background: var(--surface);
+}
+
+ion-popover.header-account-popover ion-list {
+  padding: 4px 0;
+}
+
+ion-popover.header-account-popover ion-item {
+  --min-height: 44px;
+  --padding-start: 14px;
+  --inner-padding-end: 14px;
+  --background: var(--surface);
+  --background-hover: #f7f9f7;
+  --background-activated: #e4eee9;
+  --color: var(--ink);
+}
+
 .avatar {
   width: 31px;
   height: 31px;
