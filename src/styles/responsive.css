@@ -69,9 +69,6 @@
     gap: 8px;
     font-size: 11px;
   }
-  .header-user > span:not(.avatar) {
-    display: none;
-  }
   .app-layout {
     min-height: calc(100vh - 60px);
   }
@@ -204,10 +201,6 @@
   ion-toolbar {
     --min-height: 70px;
     padding: 0 16px;
-  }
-
-  .header-user > span:not(.avatar) {
-    display: none;
   }
 
   .nav-menu-toggle {
@@ -356,7 +349,7 @@
   .survey-workspace > .map-panel {
     display: grid;
     min-height: 0;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto;
     border-right: 1px solid var(--line);
     border-bottom: 0;
   }

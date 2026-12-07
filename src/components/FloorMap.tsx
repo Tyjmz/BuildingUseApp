@@ -7,7 +7,7 @@ import type {
   Outlet,
   Region
 } from '../services/spaceUseService';
-import { getSeatObservation } from '../services/seatObservation';
+import { getSeatObservation, isOverCapacity } from '../services/seatObservation';
 import OutletGlyph from './OutletGlyph';
 import SelectionHoldIndicator, {
   HOLD_INDICATOR_DELAY_MS,
@@ -527,10 +527,6 @@ export default function FloorMap(props: Props) {
     () => new Set(props.selectedFurnitureIds),
     [props.selectedFurnitureIds]
   );
-  const furnitureTypeNamesById = useMemo(
-    () => new Map(props.types.map(type => [type.ftype, type.name])),
-    [props.types]
-  );
   const furnitureTypesById = useMemo(
     () => new Map(props.types.map(type => [type.ftype, type])),
     [props.types]
@@ -589,12 +585,12 @@ export default function FloorMap(props: Props) {
           const extraOccupants =
             props.extraOccupantsByFurniture?.[item.id] ?? 0;
           const occupied = occupiedSeats + extraOccupants;
-          const overCapacity = occupied > item.seats.length;
-
+          const furnitureType = furnitureTypesById.get(item.typeId);
+          const catalogCapacity = furnitureType?.seats ?? item.seats.length;
+          const overCapacity = isOverCapacity(occupied, catalogCapacity);
           const selected = selectedFurnitureIdSet.has(item.id);
 
-          const label = furnitureTypeNamesById.get(item.typeId) ?? 'Furniture';
-          const furnitureType = furnitureTypesById.get(item.typeId);
+          const label = furnitureType?.name ?? 'Furniture';
           const glyphBounds = getFurnitureGlyphBounds(
             furnitureType?.shape,
             furnitureType?.mapIcon
@@ -684,7 +680,7 @@ export default function FloorMap(props: Props) {
         }}
       >
         {observed || extraOccupants > 0
-          ? `${occupied}/${item.seats.length}`
+          ? `${occupied}/${catalogCapacity}`
           : '—'}
       </text>
 
@@ -694,8 +690,9 @@ export default function FloorMap(props: Props) {
         stroke="none"
       />
               <title>
-                {label}: {occupied} occupied of {item.seats.length} available seats ({observed} observed)
-                {overCapacity ? ' · Over capacity' : ''}
+                {label}: {occupied} occupants · catalog capacity {catalogCapacity} ·{' '}
+                {observed} of {item.seats.length} placed seats observed
+                {overCapacity ? ' · Overcrowded' : ''}
               </title>
             </g>
           );

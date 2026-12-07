@@ -10,6 +10,11 @@
   font-size: 13px;
   line-height: 1.5;
 }
+.occupancy-summary.is-over-capacity {
+  padding-left: 9px;
+  border-left: 3px solid #b9382a;
+  background: #fff7f4;
+}
 .occupancy-summary strong {
   color: #2f443c;
 }
@@ -20,6 +25,48 @@
   font-size: 12px;
   font-weight: 700;
 }
+.occupancy-summary.is-over-capacity .survey-over-capacity-note strong {
+  color: #b9382a;
+}
+.occupant-adjuster {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #edf0ee;
+  color: #52625b;
+  font-size: 12px;
+}
+.occupant-adjuster > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.occupant-adjuster button {
+  height: 24px;
+  width: 26px;
+  border: 1px solid #e0e8e3;
+  border-radius: 5px;
+  background: #fff;
+  color: #4c7568;
+  font-size: 16px;
+  line-height: 15px;
+  cursor: pointer;
+}
+.occupant-adjuster button:disabled {
+  opacity: 0.4;
+}
+.occupant-adjuster button:focus-visible {
+  outline: 2px solid #176b5e;
+  outline-offset: 2px;
+}
+.occupant-adjuster output {
+  min-width: 24px;
+  color: #2f443c;
+  font-weight: 700;
+  text-align: center;
+}
 .seat-heading {
   display: flex;
   justify-content: space-between;
@@ -29,24 +76,6 @@
 .seat-heading strong {
   font-size: 10px;
   color: #52625b;
-}
-.seat-heading div {
-  display: flex;
-  gap: 5px;
-}
-.seat-heading button {
-  height: 22px;
-  width: 24px;
-  border: 1px solid #e0e8e3;
-  border-radius: 5px;
-  background: #fff;
-  color: #4c7568;
-  font-size: 16px;
-  line-height: 15px;
-  cursor: pointer;
-}
-.seat-heading button:disabled {
-  opacity: 0.4;
 }
 .editor-meta {
   display: flex;
