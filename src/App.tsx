@@ -82,6 +82,8 @@ export default function App() {
   const [recoveredDraft, setRecoveredDraft] = useState<SurveyDraft | null>(() => getSurveyDraft());
   const [screen, setScreen] = useState<Screen>('home');
   const [navOpen, setNavOpen] = useState(false);
+  const [accountEvent, setAccountEvent] = useState<MouseEvent>();
+  const [signingOut, setSigningOut] = useState(false);
   const [surveys, setSurveys] = useState(getSavedSurveys());
   const [floorStableId, setFloorStableId] = useState(
     () => getBuildingFloors(selectedBuildingId)[0]?.stableId ?? ''
@@ -700,16 +702,24 @@ export default function App() {
   }
 
   async function handleSignOut() {
+    if (signingOut) return;
+    setSigningOut(true);
     setNavOpen(false);
-    // Flush the private draft first so signing out does not lose the latest observations.
-    if (draftRef.current) {
-      try {
-        await saveSurveyDraft(draftRef.current);
-      } catch {
-        if (!window.confirm('Your latest survey changes could not be saved. Sign out anyway?')) return;
+    try {
+      // Flush the private draft first so signing out does not lose the latest observations.
+      if (draftRef.current) {
+        try {
+          await saveSurveyDraft(draftRef.current);
+        } catch {
+          if (!window.confirm('Your latest survey changes could not be saved. Sign out anyway?')) return;
+        }
       }
+      await signOut();
+    } catch (error) {
+      setNotice(`Could not sign out${error instanceof Error ? `: ${error.message}` : '.'}`);
+    } finally {
+      setSigningOut(false);
     }
-    await signOut();
   }
 
   return <IonApp>
@@ -753,11 +763,14 @@ export default function App() {
               </IonSelect>
               <div className="header-user">
                 <IonButton
-                  id="header-account-trigger"
                   className="header-account-trigger"
                   fill="clear"
                   aria-label={`Account options for ${surveyor}`}
+                  aria-expanded={Boolean(accountEvent)}
                   title="Account options"
+                  onClick={event => {
+                    if (!accountEvent) setAccountEvent(event.nativeEvent);
+                  }}
                 >
                   <span className="avatar" aria-hidden="true">
                     {surveyor
@@ -768,9 +781,11 @@ export default function App() {
                   </span>
                   <IonIcon icon={chevronDownOutline} aria-hidden="true" />
                 </IonButton>
-                <IonPopover
-                  trigger="header-account-trigger"
-                  triggerAction="click"
+                {/* Mount after the signed-in IonApp exists so Ionic portals into the current shell. */}
+                {accountEvent && <IonPopover
+                  isOpen
+                  event={accountEvent}
+                  onDidDismiss={() => setAccountEvent(undefined)}
                   side="bottom"
                   alignment="end"
                   showBackdrop={false}
@@ -779,13 +794,13 @@ export default function App() {
                 >
                   <IonContent>
                     <IonList lines="none">
-                      <IonItem button detail={false} onClick={() => void handleSignOut()}>
+                      <IonItem button detail={false} disabled={signingOut} onClick={() => void handleSignOut()}>
                         <IonIcon slot="start" icon={logOutOutline} />
                         <IonLabel>Sign out</IonLabel>
                       </IonItem>
                     </IonList>
                   </IonContent>
-                </IonPopover>
+                </IonPopover>}
               </div>
             </div>
           </IonToolbar>

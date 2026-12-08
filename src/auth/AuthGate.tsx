@@ -103,6 +103,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>({ name: 'loading', message: 'Checking your session…' });
   const [signInError, setSignInError] = useState('');
+  const [signOutError, setSignOutError] = useState('');
 
   useEffect(() => {
     if (configError) return;
@@ -186,10 +187,21 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   }, [userId, sessionKnown, configError]);
 
   const signOut = useCallback(async () => {
-    await getSupabase().auth.signOut();
+    const { error } = await getSupabase().auth.signOut();
+    if (error) throw error;
     setBackend(null);
     resetSnapshot();
+    setSession(null);
   }, []);
+
+  async function signOutFromGate() {
+    setSignOutError('');
+    try {
+      await signOut();
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : 'Could not sign out. Please try again.');
+    }
+  }
 
   async function signInWithGoogle() {
     setSignInError('');
@@ -246,7 +258,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
             {phase.email ? `${phase.email} is` : 'This account is'} not approved for this demo.
             Sign in with a different account or ask the project owner for access.
           </p>
-          <IonButton expand="block" onClick={signOut}>Sign out</IonButton>
+          <IonButton expand="block" onClick={() => void signOutFromGate()}>Sign out</IonButton>
+          {signOutError && <p role="alert">{signOutError}</p>}
         </Card>
       </Shell>
     );
@@ -258,7 +271,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         <Card title="Something went wrong">
           <p role="alert">{phase.message}</p>
           <IonButton expand="block" onClick={() => window.location.reload()}>Try again</IonButton>
-          <IonButton expand="block" fill="outline" onClick={signOut}>Sign out</IonButton>
+          <IonButton expand="block" fill="outline" onClick={() => void signOutFromGate()}>Sign out</IonButton>
+          {signOutError && <p role="alert">{signOutError}</p>}
         </Card>
       </Shell>
     );
