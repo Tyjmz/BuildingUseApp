@@ -43,6 +43,7 @@ export interface DataBackend {
     ifMissing?: boolean
   ): Promise<FurnitureCatalogItem | null>;
   updateCatalogItem(workspaceId: string, item: FurnitureCatalogItem): Promise<void>;
+  deleteCatalogItem(workspaceId: string, item: FurnitureCatalogItem): Promise<void>;
   uploadCatalogPhoto(key: string, file: Blob, ifMissing?: boolean): Promise<SaveResult>;
   downloadCatalogPhoto(key: string): Promise<Blob | null>;
 }

@@ -1,18 +1,19 @@
-import { useMemo, useState } from 'react';
-import { IonButton } from '@ionic/react';
+import { useEffect, useMemo, useState } from 'react';
 import PageToolbar from './PageToolbar';
 import FurnitureGlyph, { getFurnitureGlyphBounds } from './FurnitureGlyph';
+import OutletGlyph from './OutletGlyph';
 import type { Survey, Region } from '../services/spaceUseService';
 import { getFurnitureTypes } from '../services/spaceUseService';
+import { getBuildings, getBuildingFloors, resolveFloorPlan } from '../services/buildingStore';
 import {
   buildAnalytics,
   buildAreaReadings,
   buildFurnitureHeatmap,
   buildOutletProximity,
-  exportAnalyticsCSV,
   filterSurveys,
   getSurveyFloorLabel,
   getSurveyFloorScopeKey,
+  meetsMinimumSurveySessions,
   type Usage
 } from '../services/analyticsService';
 import './surveyAnalytics.css';
@@ -22,6 +23,24 @@ type Props = { surveys: Survey[]; onStartSurvey?: () => void };
 const percent = (usage: Usage) =>
   usage.rate === null ? 'No data yet' : `${usage.rate}%`;
 
+const HEATMAP_COLORS = [
+  '#176b5e',
+  '#2f806a',
+  '#4b9871',
+  '#70a95f',
+  '#98ad4d',
+  '#b9a63a',
+  '#d39a35',
+  '#dc7a35',
+  '#d34e3f',
+  '#b72f35'
+];
+
+function getHeatmapColor(rate: number): string {
+  const index = Math.max(0, Math.min(9, Math.floor(rate / 10)));
+  return HEATMAP_COLORS[index];
+}
+
 function recordedAt(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -30,18 +49,65 @@ function recordedAt(value: string): string {
 }
 
 function getAreaColor(rate: number): string {
-  if (rate >= 75) return '#c65e46';
-  if (rate >= 50) return '#e4a24b';
-  if (rate >= 25) return '#b6b95b';
-  return '#4b9a7e';
+  return getHeatmapColor(rate);
 }
 
 function getFurnitureColor(rate: number | null, sessions: number): string {
-  return rate === null || sessions < 2 ? '#829089' : getAreaColor(rate);
+  if (rate === null) return '#bfc7c3';
+  if (sessions < 2) return '#829089';
+  return getAreaColor(rate);
+}
+
+function outletConfidence(observedSeats: number): string {
+  if (observedSeats >= 100) return 'Strong sample';
+  if (observedSeats >= 50) return 'Moderate sample';
+  return 'Limited sample';
+}
+
+function HeatmapLegend({ showOutlets }: { showOutlets: boolean }) {
+  return (
+    <div className="analytics-detailed-legend" aria-label="Heatmap legend">
+      <div className="analytics-occupancy-scale">
+        <div className="analytics-occupancy-scale-title">
+          <strong>Observed-seat occupancy</strong>
+          <span>0% to 100%</span>
+        </div>
+        <div className="analytics-occupancy-gradient" aria-hidden="true" />
+        <div className="analytics-occupancy-ticks" aria-hidden="true">
+          {['0%', '10%', '20%', '30%', '40%', '50%', '60%', '70%', '80%', '90%', '100%'].map(label => (
+            <span key={label}>{label}</span>
+          ))}
+        </div>
+        <div className="analytics-occupancy-bands" aria-label="Occupancy color bands">
+          {HEATMAP_COLORS.map((color, index) => (
+            <span
+              key={color}
+              style={{ background: color }}
+              title={`${index * 10}-${index === 9 ? 100 : index * 10 + 9}%`}
+            >
+              {index === 0 ? '0–9' : index === 9 ? '90–100' : `${index * 10}–${index * 10 + 9}`}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="analytics-state-legend">
+        <span><i className="analytics-legend-insufficient" />Insufficient observations (&lt;2 sessions)</span>
+        <span><i className="analytics-legend-no-data" />No observed seats</span>
+        {showOutlets && (
+          <>
+            <span><i className="analytics-legend-outlet usable" />Usable outlet</span>
+            <span><i className="analytics-legend-outlet not-working" />Not working outlet</span>
+            <span><i className="analytics-legend-outlet unknown">?</i>Unknown outlet</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
   const [floor, setFloor] = useState('all');
+  const [surveyId, setSurveyId] = useState('all');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [fromTime, setFromTime] = useState('');
@@ -50,6 +116,11 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
   const [selectedFurnitureId, setSelectedFurnitureId] = useState<string | null>(null);
   const [heatmapView, setHeatmapView] = useState<'area' | 'furniture'>('area');
   const [areaHeatmap, setAreaHeatmap] = useState(true);
+  const [floorPlanSrc, setFloorPlanSrc] = useState('');
+  const [minimumSessions, setMinimumSessions] = useState(1);
+  const [showOutlets, setShowOutlets] = useState(false);
+  const [heatmapZoom, setHeatmapZoom] = useState(1);
+  const [showAdvancedSearch, setShowAdvancedSearch] = useState(false);
 
   const furnitureTypes = useMemo(() => getFurnitureTypes(), []);
   const floorOptions = useMemo(
@@ -59,22 +130,44 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
     ])).values()].sort((first, second) => first.label.localeCompare(second.label)),
     [surveys]
   );
-  const filtered = useMemo(
-    () => filterSurveys(surveys, {
+  const surveyOptions = useMemo(() => {
+    const baseMatches = filterSurveys(surveys, {
       floor: floor === 'all' ? null : floor,
       fromDate,
       toDate,
       fromTime,
       toTime
+    });
+    return [...baseMatches]
+      .sort((first, second) => {
+        const firstTime = new Date(first.createdAt).getTime();
+        const secondTime = new Date(second.createdAt).getTime();
+        return (Number.isFinite(secondTime) ? secondTime : 0) -
+          (Number.isFinite(firstTime) ? firstTime : 0);
+      })
+      .map(survey => ({
+        id: survey.id,
+        label: `${survey.title} · ${getSurveyFloorLabel(survey)} · ${recordedAt(survey.createdAt)}`
+      }));
+  }, [surveys, floor, fromDate, toDate, fromTime, toTime]);
+  const filtered = useMemo(
+    () => filterSurveys(surveys, {
+      floor: floor === 'all' ? null : floor,
+      surveyId: surveyId === 'all' ? undefined : surveyId,
+      fromDate,
+      toDate,
+      fromTime,
+      toTime
     }),
-    [surveys, floor, fromDate, toDate, fromTime, toTime]
+    [surveys, floor, surveyId, fromDate, toDate, fromTime, toTime]
   );
   const stats = useMemo(
     () => buildAnalytics(filtered, furnitureTypes),
     [filtered, furnitureTypes]
   );
   const mapScopeKey = floor === 'all'
-    ? stats.floors[0]?.id ?? floorOptions[0]?.id
+    ? [...stats.floors].sort((first, second) => second.samples - first.samples)[0]?.id
+      ?? floorOptions[0]?.id
     : floor;
   const mapFloor = floorOptions.find(option => option.id === mapScopeKey)?.label
     ?? stats.floors.find(item => item.id === mapScopeKey)?.floor;
@@ -82,6 +175,45 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
     () => filtered.filter(survey => getSurveyFloorScopeKey(survey) === mapScopeKey),
     [filtered, mapScopeKey]
   );
+  const mapOutlets = mapSurveys.find(survey => Array.isArray(survey.outlets))?.outlets ?? [];
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    setFloorPlanSrc('');
+
+    async function loadFloorPlan() {
+      const reference = mapSurveys.find(survey =>
+        survey.buildingId && survey.floorStableId
+      ) ?? mapSurveys[0];
+      if (!reference) return;
+
+      for (const building of getBuildings()) {
+        if (reference.buildingId && building.id !== reference.buildingId) continue;
+        for (const floor of getBuildingFloors(building.id)) {
+          const matches = reference.floorStableId
+            ? floor.stableId === reference.floorStableId
+            : String(floor.id) === String(reference.floorId) ||
+              floor.name === reference.floorName;
+          if (!matches) continue;
+
+          const resolvedUrl = await resolveFloorPlan(floor);
+          if (!active) {
+            if (resolvedUrl.startsWith('blob:')) URL.revokeObjectURL(resolvedUrl);
+            return;
+          }
+          objectUrl = resolvedUrl.startsWith('blob:') ? resolvedUrl : '';
+          setFloorPlanSrc(resolvedUrl);
+          return;
+        }
+      }
+    }
+
+    void loadFloorPlan();
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [mapSurveys]);
   const mapRegions: Region[] = mapSurveys.find(survey => survey.regions?.length)?.regions ?? [];
   const mapStats = useMemo(
     () => buildAnalytics(mapSurveys, furnitureTypes),
@@ -208,11 +340,7 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
 
   return (
     <div className="analytics-dashboard">
-      <PageToolbar title="Survey analytics" actions={
-        <IonButton fill="outline" onClick={() => exportAnalyticsCSV(stats)} disabled={!filtered.length}>
-          Export CSV
-        </IonButton>
-      } />
+      <PageToolbar title="Survey analytics" />
       <p className="analytics-muted">
         Occupancy = occupied ÷ observed seats. Coverage = observed ÷ total seats.
       </p>
@@ -224,6 +352,7 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
             value={floor}
             onChange={event => {
               setFloor(event.target.value);
+              setSurveyId('all');
               setSelectedArea(null);
               setSelectedFurnitureId(null);
             }}
@@ -233,37 +362,81 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
           </select>
         </label>
         <label>
-          From date
-          <input type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} />
-        </label>
-        <label>
-          To date
-          <input type="date" value={toDate} onChange={event => setToDate(event.target.value)} />
-        </label>
-        <label>
-          Time from
-          <input type="time" value={fromTime} onChange={event => setFromTime(event.target.value)} />
-        </label>
-        <label>
-          Time to
-          <input type="time" value={toTime} onChange={event => setToTime(event.target.value)} />
+          Survey
+          <select
+            value={surveyId}
+            onChange={event => {
+              setSurveyId(event.target.value);
+              setSelectedArea(null);
+              setSelectedFurnitureId(null);
+            }}
+          >
+            <option value="all">All surveys</option>
+            {surveyOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+          </select>
         </label>
         <button
+          type="button"
+          className="analytics-advanced-toggle"
+          aria-expanded={showAdvancedSearch}
+          aria-controls="analytics-advanced-search"
+          onClick={() => setShowAdvancedSearch(open => !open)}
+        >
+          {showAdvancedSearch ? 'Hide advanced search' : 'Advanced search'}
+        </button>
+        <button
+          type="button"
           onClick={() => {
             setFloor('all');
+            setSurveyId('all');
             setFromDate('');
             setToDate('');
             setFromTime('');
             setToTime('');
+            setShowAdvancedSearch(false);
             setSelectedArea(null);
             setSelectedFurnitureId(null);
           }}
         >
           Reset filters
         </button>
-        <small className="analytics-filter-hint">
-          Times use your local time and apply each day.
-        </small>
+        <div
+          id="analytics-advanced-search"
+          className={`analytics-advanced-search${showAdvancedSearch ? ' is-open' : ''}`}
+          hidden={!showAdvancedSearch}
+        >
+          <label>
+            From date
+            <input type="date" value={fromDate} onChange={event => {
+              setFromDate(event.target.value);
+              setSurveyId('all');
+            }} />
+          </label>
+          <label>
+            To date
+            <input type="date" value={toDate} onChange={event => {
+              setToDate(event.target.value);
+              setSurveyId('all');
+            }} />
+          </label>
+          <label>
+            Time from
+            <input type="time" value={fromTime} onChange={event => {
+              setFromTime(event.target.value);
+              setSurveyId('all');
+            }} />
+          </label>
+          <label>
+            Time to
+            <input type="time" value={toTime} onChange={event => {
+              setToTime(event.target.value);
+              setSurveyId('all');
+            }} />
+          </label>
+          <small className="analytics-filter-hint">
+            Times use your local time and apply each day.
+          </small>
+        </div>
       </div>
 
       <div className="analytics-kpis">
@@ -282,13 +455,40 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
 
       <section className="analytics-panel outlet-proximity-panel">
         <h3>Outlet proximity · {mapFloor ?? 'No floor'}</h3>
-        <p className="analytics-muted">
-          Survey coverage: {outletProximity.totalSurveys} total · {outletProximity.eligibleSurveys} eligible ·{' '}
-          {outletProximity.missingSnapshotSurveys} missing outlet snapshot ·{' '}
-          {outletProximity.knownEmptySurveys} known-empty snapshot ·{' '}
-          {outletProximity.noUsableOutletSurveys} with no usable outlets ·{' '}
-          {outletProximity.malformedOutletSurveys} malformed snapshots ({outletProximity.malformedOutlets} invalid outlet records).
-        </p>
+        <div className="outlet-proximity-summary" aria-label="Outlet survey coverage">
+          <div>
+            <span>Survey layouts</span>
+            <strong>{outletProximity.eligibleSurveys} of {outletProximity.totalSurveys} included</strong>
+          </div>
+          <div>
+            <span>Usable outlet records across surveys</span>
+            <strong>{outletProximity.usableOutlets}</strong>
+          </div>
+          <div>
+            <span>Observed-seat positions</span>
+            <strong>{outletProximity.observedSeats}</strong>
+          </div>
+        </div>
+        {outletProximity.totalSurveys > outletProximity.eligibleSurveys && (
+          <p className="outlet-proximity-limited" role="note">
+            {outletProximity.missingSnapshotSurveys > 0 &&
+              `${outletProximity.missingSnapshotSurveys} missing snapshot${outletProximity.missingSnapshotSurveys === 1 ? '' : 's'}`}
+            {outletProximity.missingSnapshotSurveys > 0 &&
+              outletProximity.knownEmptySurveys + outletProximity.noUsableOutletSurveys +
+              outletProximity.malformedOutletSurveys > 0 && ' · '}
+            {outletProximity.knownEmptySurveys > 0 &&
+              `${outletProximity.knownEmptySurveys} known-empty`}
+            {outletProximity.knownEmptySurveys > 0 &&
+              outletProximity.noUsableOutletSurveys + outletProximity.malformedOutletSurveys > 0 && ' · '}
+            {outletProximity.noUsableOutletSurveys > 0 &&
+              `${outletProximity.noUsableOutletSurveys} with no usable outlets`}
+            {outletProximity.noUsableOutletSurveys > 0 &&
+              outletProximity.malformedOutletSurveys > 0 && ' · '}
+            {outletProximity.malformedOutletSurveys > 0 &&
+              `${outletProximity.malformedOutletSurveys} malformed`}
+            {' excluded'}
+          </p>
+        )}
         {outletProximity.availability === 'no-surveys' ? (
           <p className="analytics-muted">No filtered survey snapshots are available for this floor.</p>
         ) : outletProximity.availability === 'unavailable' ? (
@@ -314,33 +514,9 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
           </p>
         ) : (
           <>
-            <p className="analytics-muted">
-              Aggregates all eligible filtered surveys for this floor, using each survey’s own outlet
-              snapshot and furniture positions. Bands use straight-line distance from each furniture
-              marker to its nearest usable outlet: 0–50, &gt;50–100, and &gt;100 floor-map coordinate
-              units (not physical units).
-              Each observed seat is assigned its furniture marker’s location; unobserved seats and
-              room/extra occupants are excluded. Non-finite furniture positions are excluded from
-              bands. Results are descriptive associations, not evidence that outlet proximity causes
-              occupancy differences.
-            </p>
-            <p className="outlet-proximity-counts">
-              Across outlet snapshots: {outletProximity.usableOutlets} usable · {outletProximity.notWorkingOutlets} not working ·{' '}
-              {outletProximity.unknownOutlets} unknown outlets · {outletProximity.observedSeats} eligible observed seats.
-            </p>
-            {outletProximity.malformedOutletSurveys > 0 && (
-              <p className="outlet-proximity-limited" role="note">
-                Incomplete outlet data: malformed snapshots/records were excluded; see coverage counts above.
-              </p>
-            )}
             {outletProximity.excludedObservedSeats > 0 && (
               <p className="outlet-proximity-limited" role="note">
                 {outletProximity.excludedObservedSeats} observed seats excluded from bands because their furniture positions are not finite.
-              </p>
-            )}
-            {outletProximity.observedSeats < 10 && (
-              <p className="outlet-proximity-limited" role="note">
-                Limited data: fewer than 10 positioned observed seats across eligible snapshots; interpret band rates cautiously.
               </p>
             )}
             <div className="outlet-proximity-bands">
@@ -349,9 +525,28 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
                   <strong>{band.label}</strong>
                   <span>{band.occupiedSeats} / {band.observedSeats} occupied / observed</span>
                   <span>{band.rate === null ? 'No observed seats' : `${band.rate}% occupied`}</span>
+                  <small className={`outlet-confidence ${band.observedSeats < 50 ? 'is-limited' : ''}`}>
+                    {outletConfidence(band.observedSeats)}
+                  </small>
                 </div>
               ))}
             </div>
+            <p className="outlet-proximity-caution">
+              Comparative floor-map distance; the floor plan has not been calibrated to physical units.
+              This is a descriptive association, not evidence that proximity causes occupancy.
+            </p>
+            <details className="outlet-proximity-method">
+              <summary>How this is calculated</summary>
+              <p>
+                The analysis uses each eligible survey’s own outlet snapshot and furniture positions.
+                For every observed seat, it measures straight-line distance from that furniture marker
+                to the nearest usable outlet: 0–50, &gt;50–100, or &gt;100 floor-map coordinate units.
+                Unobserved seats, room occupants, additional occupants, and invalid furniture positions
+                are excluded. Outlet statuses include {outletProximity.usableOutlets} usable,{' '}
+                {outletProximity.notWorkingOutlets} not working, and {outletProximity.unknownOutlets} unknown
+                records across eligible snapshots.
+              </p>
+            </details>
           </>
         )}
       </section>
@@ -386,37 +581,89 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
         <section className="analytics-panel">
           <div className="analytics-panel-head">
             <h3>Area Heatmap · {mapFloor ?? 'No floor'}</h3>
-            <label>
-              <input
-                type="checkbox"
-                checked={areaHeatmap}
-                onChange={event => setAreaHeatmap(event.target.checked)}
-              />
-              Heatmap colors
-            </label>
+            <div className="analytics-map-controls">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={areaHeatmap}
+                  onChange={event => setAreaHeatmap(event.target.checked)}
+                />
+                Heatmap colors
+              </label>
+              <label>
+                Min. surveys
+                <select
+                  value={minimumSessions}
+                  onChange={event => setMinimumSessions(Number(event.target.value))}
+                >
+                  <option value="1">1+</option>
+                  <option value="2">2+</option>
+                  <option value="3">3+</option>
+                  <option value="5">5+</option>
+                </select>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={showOutlets}
+                  onChange={event => setShowOutlets(event.target.checked)}
+                />
+                Show outlets
+              </label>
+              <button type="button" onClick={() => setHeatmapZoom(value => Math.min(value + 0.25, 2))}>+</button>
+              <button type="button" onClick={() => setHeatmapZoom(value => Math.max(value - 0.25, 1))}>−</button>
+              <button type="button" onClick={() => setHeatmapZoom(1)}>Fit</button>
+            </div>
           </div>
           <p className="analytics-muted">
-            Areas and furniture use the saved survey snapshots. A historical floor-plan image is not stored.
+            The saved survey layout is overlaid on the floor plan. Area boundaries and furniture
+            reflect the historical snapshot used by these surveys.
           </p>
           {mapFloor && (
             <svg
               className="analytics-map"
-              viewBox="0 0 550 360"
+              viewBox={`${(550 - 550 / heatmapZoom) / 2} ${(360 - 360 / heatmapZoom) / 2} ${550 / heatmapZoom} ${360 / heatmapZoom}`}
               role="img"
               aria-label={`Occupancy heatmap for ${mapFloor}`}
             >
+              {floorPlanSrc && (
+                <image
+                  href={floorPlanSrc}
+                  x="0"
+                  y="0"
+                  width="550"
+                  height="360"
+                  preserveAspectRatio="xMidYMid meet"
+                />
+              )}
+              {showOutlets && mapOutlets.map(outlet => (
+                <g
+                  key={outlet.id}
+                  className="analytics-outlet-marker"
+                  transform={`translate(${outlet.x} ${360 - outlet.y}) scale(2.2)`}
+                  pointerEvents="none"
+                >
+                  <OutletGlyph status={outlet.status} />
+                  <title>Outlet: {outlet.status === 'not-working' ? 'not working' : outlet.status}</title>
+                </g>
+              ))}
               {mapRegions.map(region => {
                 const usage = regionRate.get(region.id);
                 const active = selectedArea === region.id;
                 const hasData = usage !== undefined && usage.rate !== null;
-                const enoughObservations = (usage?.samples ?? 0) >= 2;
+                const enoughObservations = meetsMinimumSurveySessions(
+                  usage?.samples ?? 0,
+                  minimumSessions
+                );
                 return (
                   <polygon
                     key={region.id}
                     points={region.points.map(point => `${point.x},${360 - point.y}`).join(' ')}
                     fill={areaHeatmap && hasData && enoughObservations
                       ? getAreaColor(usage.rate ?? 0)
-                      : '#829089'}
+                      : hasData
+                        ? '#829089'
+                        : '#bfc7c3'}
                     fillOpacity={hasData ? (active ? 0.72 : enoughObservations ? 0.4 : 0.2) : 0.08}
                     stroke={active ? '#173d37' : '#176b5e'}
                     strokeWidth={active ? 3 : 1.2}
@@ -442,14 +689,7 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
               })}
             </svg>
           )}
-          <div className="analytics-legend">
-            <span>Lower rate</span>
-            {['#4b9a7e', '#b6b95b', '#e4a24b', '#c65e46'].map(color => (
-              <i key={color} style={{ background: color }} />
-            ))}
-            <span>Higher rate</span>
-            <small>Gray areas have fewer than two survey sessions or no observed seats.</small>
-          </div>
+          <HeatmapLegend showOutlets={showOutlets} />
 
           {!mapRegions.length && (
             <p className="analytics-muted">
@@ -523,6 +763,19 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
         <section className="analytics-panel">
           <div className="analytics-panel-head">
             <h3>Furniture Heatmap · {mapFloor ?? 'No floor'}</h3>
+            <div className="analytics-map-controls">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={showOutlets}
+                  onChange={event => setShowOutlets(event.target.checked)}
+                />
+                Show outlets
+              </label>
+              <button type="button" onClick={() => setHeatmapZoom(value => Math.min(value + 0.25, 2))}>+</button>
+              <button type="button" onClick={() => setHeatmapZoom(value => Math.max(value - 0.25, 1))}>−</button>
+              <button type="button" onClick={() => setHeatmapZoom(1)}>Fit</button>
+            </div>
           </div>
           {!furnitureHeatmap.referenceSurvey ? (
             <p className="analytics-muted">
@@ -536,15 +789,36 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
               </p>
               <p className="analytics-muted">
                 Item trends combine only surveys with the same saved layout ID and version, floor,
-                and furniture ID, within 1 hour of the reference survey’s time of day. A current
-                floor plan image is not substituted for a historical snapshot.
+                and furniture ID, within 1 hour of the reference survey’s time of day. Markers use
+                the saved furniture positions over the current floor plan.
               </p>
               <svg
                 className="analytics-map furniture-heatmap-map"
-                viewBox="0 0 550 360"
+                viewBox={`${(550 - 550 / heatmapZoom) / 2} ${(360 - 360 / heatmapZoom) / 2} ${550 / heatmapZoom} ${360 / heatmapZoom}`}
                 role="img"
                 aria-label={`Furniture heatmap for ${mapFloor}`}
               >
+                {floorPlanSrc && (
+                  <image
+                    href={floorPlanSrc}
+                    x="0"
+                    y="0"
+                    width="550"
+                    height="360"
+                    preserveAspectRatio="xMidYMid meet"
+                  />
+                )}
+                {showOutlets && furnitureHeatmap.referenceSurvey?.outlets?.map(outlet => (
+                  <g
+                    key={outlet.id}
+                    className="analytics-outlet-marker"
+                    transform={`translate(${outlet.x} ${360 - outlet.y}) scale(2.2)`}
+                    pointerEvents="none"
+                  >
+                    <OutletGlyph status={outlet.status} />
+                    <title>Outlet: {outlet.status === 'not-working' ? 'not working' : outlet.status}</title>
+                  </g>
+                ))}
                 {furnitureHeatmap.furniture.map(item => {
                   const active = selectedFurniture?.id === item.id;
                   const placement = heatmapItems.get(item.id);
@@ -587,11 +861,23 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
                   );
                 })}
               </svg>
-              <div className="analytics-legend furniture-heatmap-legend">
-                <i style={{ background: '#829089' }} /><span>Insufficient observations (&lt;2 sessions)</span>
-                <i style={{ background: '#4b9a7e' }} /><span>Lower rate</span>
-                <i style={{ background: '#c65e46' }} /><span>Higher rate</span>
-              </div>
+              <HeatmapLegend showOutlets={showOutlets} />
+              <details className="analytics-marker-list">
+                <summary>Choose a furniture marker</summary>
+                <div>
+                  {furnitureHeatmap.furniture.map(item => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className={selectedFurniture?.id === item.id ? 'is-active' : ''}
+                      onClick={() => setSelectedFurnitureId(item.id)}
+                    >
+                      {item.name}
+                      <span>{item.rate === null ? 'No observations' : `${item.rate}%`}</span>
+                    </button>
+                  ))}
+                </div>
+              </details>
               {selectedFurniture && (
                 <div className="furniture-heatmap-details">
                   <h4>{selectedFurniture.name}</h4>
@@ -640,17 +926,6 @@ export default function SurveyAnalytics({ surveys, onStartSurvey }: Props) {
         {noDataPanel('Furniture types with no data', stats.furniture.filter(item => item.observed === 0))}
         {noDataPanel('Survey areas with no data', stats.areas.filter(area => area.observed === 0))}
       </div>
-      <section className="analytics-panel">
-        <h3>Recorded activities (occupied seats)</h3>
-        {stats.activities.length ? (
-          stats.activities.map(activity => (
-            <div className="analytics-activity" key={activity.name}>
-              <span>{activity.name}</span>
-              <strong>{activity.count}</strong>
-            </div>
-          ))
-        ) : <p className="analytics-muted">No activities recorded.</p>}
-      </section>
     </div>
   );
 }

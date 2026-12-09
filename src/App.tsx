@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import {
-  IonApp, IonButton, IonContent, IonHeader, IonInput, IonItem, IonLabel, IonList, IonModal, IonPage,
-  IonPopover, IonSelect, IonSelectOption, IonTitle, IonToolbar,
+  IonApp, IonButton, IonContent, IonHeader, IonInput, IonItem, IonLabel, IonList, IonPage,
+  IonPopover, IonSelect, IonSelectOption, IonToolbar,
 } from '@ionic/react';
-import { analyticsOutline, checkmarkCircleOutline, cloudDownloadOutline, cloudUploadOutline, chevronDownOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, personAddOutline, saveOutline, searchOutline } from 'ionicons/icons';
+import { analyticsOutline, checkmarkCircleOutline, cloudDownloadOutline, chevronDownOutline, gridOutline, homeOutline, layersOutline, logOutOutline, menuOutline, personAddOutline, saveOutline, searchOutline } from 'ionicons/icons';
 import { IonIcon } from '@ionic/react';
 import FloorMap from './components/FloorMap';
 import BuildingManager from './components/BuildingManager';
@@ -27,7 +27,7 @@ import { loadPublishedLayout } from './services/layoutStore';
 import type { LayoutDocument } from './services/layoutStore';
 import { findSmallestContainingRegion, regionContainsFurniture } from './services/mapGeometry';
 import {
-  applyPublishedLayoutToSurvey, createSurvey, downloadSurvey, FurnitureItem, Floor, getFurnitureTypes, getInitialFurniture,
+  applyPublishedLayoutToSurvey, createSurvey, FurnitureItem, Floor, getFurnitureTypes, getInitialFurniture,
   getActiveFloorLayout, getRegions, getSavedSurveys, importSurveys, saveSurvey, summarizeSurvey, Survey,
 } from './services/spaceUseService';
 import {
@@ -642,9 +642,7 @@ export default function App() {
       activeSurvey.extraOccupantsByFurniture?.[itemId] ?? 0,
       direction,
       catalogCapacity,
-      item.seats.length > 0
-        ? () => ({ occupied: false, observation: 'not-observed' as const, activity: [] })
-        : undefined
+      () => ({ occupied: false, observation: 'not-observed' as const, activity: [] })
     );
     if (result.seats !== item.seats) {
       updateFurniture(itemId, current => ({ ...current, seats: result.seats }));
@@ -738,12 +736,18 @@ export default function App() {
               >
                 <IonIcon icon={menuOutline} />
               </button>
-            <div className="brand">
-              <img src={assetUrl('assets/logo.svg')} alt="Cal Poly Humboldt" />
-              <span>
-                Building<span>UseAnalyizer</span>
-              </span>
-            </div>
+            <button
+              type="button"
+              className="brand"
+              aria-label="Go to dashboard"
+              title="Go to dashboard"
+              onClick={() => {
+                setNavOpen(false);
+                requestScreenChange('home');
+              }}
+            >
+              <img src={assetUrl('assets/BUA_logo.png')} alt="Building Use Analyzer" />
+            </button>
               <IonSelect
                 className="header-building-select"
                 value={selectedBuildingId}
@@ -896,15 +900,6 @@ export default function App() {
                     <IonIcon icon={layersOutline} /> Buildings &amp; floors
                   </button>
                 )}
-                <button
-                  className={screen === 'import' ? 'nav-active' : ''}
-                  onClick={() => {
-                    setNavOpen(false);
-                    requestScreenChange('import');
-                  }}
-                >
-                  <IonIcon icon={cloudUploadOutline} /> Import local data
-                </button>
               </aside>
             {navOpen && (
               <button
@@ -996,7 +991,7 @@ export default function App() {
           <IonIcon icon={searchOutline} />
         </span>
         <strong>Saved surveys</strong>
-        <span>Review and export your data</span>
+        <span>Review your saved survey data</span>
         <b>
           {surveys.length} saved <i>→</i>
         </b>
@@ -1468,8 +1463,8 @@ export default function App() {
               </Suspense>
             )}
 
-            {screen === 'saved' && <><PageToolbar title="Saved surveys" actions={<><label className="import-button"><IonIcon icon={cloudDownloadOutline}/> Import JSON<input type="file" accept="application/json,.json" onChange={importSurveyFile}/></label><IonButton fill="outline" onClick={reloadSurveys}><IonIcon slot="start" icon={searchOutline}/> Refresh list</IonButton></>} />
-              {surveys.length ? <div className="survey-table full-table"><div className="table-head"><span>Survey</span><span>Surveyor</span><span>Occupancy</span><span>Date</span><span>Actions</span></div>{surveys.map((survey) => <SurveyRow key={survey.id} survey={survey} onView={viewSurvey} onExport={(format) => downloadSurvey(survey, format)}/>)}</div> : <div className="empty-state"><div>◷</div><h2>No saved surveys yet</h2><p>When you complete a survey, it will be saved here.</p><IonButton onClick={startSurvey}>Start a survey</IonButton></div>}
+            {screen === 'saved' && <><PageToolbar title="Saved surveys" actions={<><label className="import-button"><IonIcon icon={cloudDownloadOutline}/> Import JSON<input type="file" accept="application/json,.json" onChange={importSurveyFile}/></label></>} />
+              {surveys.length ? <div className="survey-table full-table"><div className="table-head"><span>Survey</span><span>Surveyor</span><span>Occupancy</span><span>Date</span><span>Actions</span></div>{surveys.map((survey) => <SurveyRow key={survey.id} survey={survey} onView={viewSurvey}/>)}</div> : <div className="empty-state"><div>◷</div><h2>No saved surveys yet</h2><p>When you complete a survey, it will be saved here.</p><IonButton onClick={startSurvey}>Start a survey</IonButton></div>}
             </>}
 
             {screen === 'analysis' && (
@@ -1698,8 +1693,6 @@ function SurveyModal({
   onClose: () => void;
   types: ReturnType<typeof getFurnitureTypes>;
 }) {
-  const modalRef = useRef<HTMLIonModalElement>(null);
-  const modalPresentedRef = useRef(false);
   const createdAt = survey ? new Date(survey.createdAt) : null;
   const dateTime = createdAt && Number.isFinite(createdAt.getTime())
     ? createdAt.toLocaleString()
@@ -1743,42 +1736,24 @@ function SurveyModal({
     (total, item) => total + Number(survey?.extraOccupantsByFurniture?.[item.id] ?? 0),
     0
   );
-
-  useEffect(() => {
-    const modal = modalRef.current;
-    if (!modal) return;
-    if (survey && !modalPresentedRef.current) {
-      modalPresentedRef.current = true;
-      void modal.present();
-    } else if (!survey && modalPresentedRef.current) {
-      modalPresentedRef.current = false;
-      void modal.dismiss();
-    }
-  }, [survey]);
+  if (!survey) return null;
 
   return (
-    <IonModal
-      ref={modalRef}
-      onDidDismiss={() => {
-        modalPresentedRef.current = false;
-        onClose();
+    <div
+      className="survey-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Survey report"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) onClose();
       }}
-      className="details-modal"
     >
-      <IonHeader>
-        <IonToolbar>
-          <IonTitle>Survey report</IonTitle>
-          <IonButton
-            type="button"
-            slot="end"
-            fill="clear"
-            onClick={onClose}
-          >
-            Done
-          </IonButton>
-        </IonToolbar>
-      </IonHeader>
-      <IonContent>
+      <section className="details-modal">
+        <header className="survey-modal-header">
+          <h2>Survey report</h2>
+          <button type="button" onClick={onClose}>Done</button>
+        </header>
+        <div className="survey-modal-content">
         {survey && (
           <div className="modal-body">
             <h2>{survey.title}</h2>
@@ -1875,25 +1850,11 @@ function SurveyModal({
                 );
               })
             ) : <p>No furniture was recorded in this survey.</p>}
-            <div className="export-actions">
-              <IonButton
-                expand="block"
-                fill="outline"
-                onClick={() => downloadSurvey(survey, 'json')}
-              >
-                <IonIcon slot="start" icon={cloudDownloadOutline} /> Export JSON
-              </IonButton>
-              <IonButton
-                expand="block"
-                onClick={() => downloadSurvey(survey, 'csv')}
-              >
-                <IonIcon slot="start" icon={cloudDownloadOutline} /> Export CSV
-              </IonButton>
-            </div>
           </div>
         )}
-      </IonContent>
-    </IonModal>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -1901,11 +1862,9 @@ function SurveyModal({
 function SurveyRow({
   survey,
   onView,
-  onExport,
 }: {
   survey: Survey;
   onView: (survey: Survey) => void;
-  onExport?: (format: 'json' | 'csv') => void;
 }) {
   const summary = summarizeSurvey(survey);
   const createdAt = new Date(survey.createdAt);
@@ -1938,12 +1897,6 @@ function SurveyRow({
       </span>
       <span className="row-actions">
         <button type="button" onClick={handleView}>View</button>
-        {onExport && (
-          <>
-            <button type="button" onClick={() => onExport('json')}>JSON</button>
-            <button type="button" onClick={() => onExport('csv')}>CSV</button>
-          </>
-        )}
       </span>
     </div>
   );

@@ -67,22 +67,27 @@ export function applyPublishedLayoutToSurvey(
   const existingFurniture = new Map(
     survey.furniture.map(item => [item.id, item])
   );
-  const furniture = layout.furniture.map(item => {
+  const furniture = synchronizeFurnitureSeatCounts(layout.furniture.map(item => {
     const existing = existingFurniture.get(item.id);
     if (!existing) return structuredClone(item);
 
+    const mergedSeats = item.seats.map((seat, index) =>
+      structuredClone(existing.seats[index] ?? seat)
+    );
+    if (existing.seats.length > item.seats.length) {
+      mergedSeats.push(...existing.seats.slice(item.seats.length).map(seat => structuredClone(seat)));
+    }
+
     return {
       ...structuredClone(item),
-      seats: item.seats.map((seat, index) =>
-        structuredClone(existing.seats[index] ?? seat)
-      ),
+      seats: mergedSeats,
       ...(existing.hasOutletAccess !== undefined || item.hasOutletAccess !== undefined
         ? { hasOutletAccess: existing.hasOutletAccess ?? item.hasOutletAccess }
         : {}),
       roomOccupants: existing.roomOccupants ?? item.roomOccupants,
       whiteboard: structuredClone(existing.whiteboard ?? item.whiteboard)
     };
-  });
+  }), true);
   const furnitureIds = new Set(furniture.map(item => item.id));
   const extraOccupantsByFurniture = Object.fromEntries(
     Object.entries(survey.extraOccupantsByFurniture ?? {})
@@ -158,6 +163,37 @@ export function getFurnitureTypes(
   });
 }
 
+export function synchronizeFurnitureSeatCounts(
+  furniture: FurnitureItem[],
+  preserveOverflow = false
+): FurnitureItem[] {
+  const types = getFurnitureTypes();
+  const typesById = new Map(types.map(type => [type.ftype, type]));
+  const capacityById = new Map(
+    types.flatMap(type => [
+      [type.ftype, type.seats],
+      [type.catalogTypeId ?? type.ftype, type.seats]
+    ] as [number, number][])
+  );
+
+  return furniture.map(item => {
+    const type = typesById.get(item.typeId);
+    const capacity = type?.seats ?? capacityById.get(item.typeId) ?? item.seats.length;
+    const overflow = preserveOverflow && item.seats.length > capacity
+      ? item.seats.slice(capacity).map(seat => structuredClone(seat))
+      : [];
+    const seats = Array.from({ length: capacity }, (_, index) => {
+      const existing = item.seats[index];
+      return existing
+        ? structuredClone(existing)
+        : { occupied: false, observation: 'not-observed' as const, activity: [] };
+    });
+    seats.push(...overflow);
+
+    return { ...structuredClone(item), seats };
+  });
+}
+
 /** Builds a usable starting furniture layout by converting the supplied example layout. */
 export function getInitialFurniture(floorName: string): FurnitureItem[] {
   const layout = defaultLayout as Record<string, any>;
@@ -171,7 +207,7 @@ export function getInitialFurniture(floorName: string): FurnitureItem[] {
     const typeId = definition ? requestedTypeId : 1;
     return {
       id: `f-${item.fid}`, x: Number(item.x), y: Number(item.y), typeId,
-      seats: Array.from({ length: Number(item.num_seats ?? definition?.seats ?? 1) }, () => ({ occupied: false, observation: 'not-observed' as const, activity: [] })),
+      seats: Array.from({ length: definition?.seats ?? 1 }, () => ({ occupied: false, observation: 'not-observed' as const, activity: [] })),
       whiteboard: [],
     };
   });
@@ -204,27 +240,29 @@ export function normalizeSurvey(survey: Survey): Survey {
     )
   );
 
+  const normalizedFurniture = survey.furniture
+    .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.seats))
+    .map((item) => ({
+      ...item,
+      whiteboard: Array.isArray(item.whiteboard) ? item.whiteboard : [],
+      seats: item.seats
+        .filter((seat) => seat && typeof seat.occupied === 'boolean')
+        .map((seat) => {
+          const normalized = {
+            ...seat,
+            activity: Array.isArray(seat.activity) ? seat.activity : []
+          };
+          return setSeatObservation(normalized, getSeatObservation(seat));
+        })
+    }));
+
   return {
     ...survey,
     extraOccupantsByFurniture:
       Object.keys(extraOccupantsByFurniture).length > 0
         ? extraOccupantsByFurniture
         : undefined,
-    furniture: survey.furniture
-      .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.seats))
-      .map((item) => ({
-        ...item,
-        whiteboard: Array.isArray(item.whiteboard) ? item.whiteboard : [],
-        seats: item.seats
-          .filter((seat) => seat && typeof seat.occupied === 'boolean')
-          .map((seat) => {
-            const normalized = {
-              ...seat,
-              activity: Array.isArray(seat.activity) ? seat.activity : []
-            };
-            return setSeatObservation(normalized, getSeatObservation(seat));
-          })
-      }))
+    furniture: synchronizeFurnitureSeatCounts(normalizedFurniture, true)
   };
 }
 
@@ -250,6 +288,7 @@ export async function importSurveys(jsonText: string): Promise<Survey[]> {
 /** Creates the default survey data structure for a newly started floor observation. */
 export function createSurvey(surveyor: string, floor: Floor, furniture: FurnitureItem[]): Survey {
   const now = new Date();
+  const catalogFurniture = synchronizeFurnitureSeatCounts(structuredClone(furniture));
   return {
     id: `${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
     title: `${floor.name} · ${now.toLocaleDateString()}`,
@@ -257,7 +296,7 @@ export function createSurvey(surveyor: string, floor: Floor, furniture: Furnitur
     buildingId: floor.buildingId,
     buildingName: floor.buildingName,
     floorStableId: floor.stableId,
-    furniture: structuredClone(furniture).map((item) => ({
+    furniture: catalogFurniture.map((item) => ({
       ...item,
         seats: item.seats.map((seat) =>
           setSeatObservation({ ...seat, activity: [] }, 'not-observed')

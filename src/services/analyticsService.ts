@@ -22,7 +22,6 @@ export type Analytics = {
   areas: Usage[];
   furniture: Usage[];
   seats: Usage[];
-  activities: { name: string; count: number }[];
   total: Usage;
   surveyCount: number;
 };
@@ -81,6 +80,7 @@ type UsageCounts = Pick<
 
 type SurveyFilters = {
   floor: string | null;
+  surveyId?: string;
   fromDate: string;
   toDate: string;
   fromTime: string;
@@ -112,6 +112,13 @@ const calculateOccupancyRate = (occupied: number, observed: number) =>
 
 const calculateCoverage = (observed: number, seats: number) =>
   seats ? Math.round(100 * observed / seats) : null;
+
+export function meetsMinimumSurveySessions(samples: number, minimum: number): boolean {
+  return Number.isFinite(samples) &&
+    Number.isFinite(minimum) &&
+    minimum > 0 &&
+    samples >= minimum;
+}
 
 function isOutletRecord(value: unknown): value is Outlet {
   if (!value || typeof value !== 'object') return false;
@@ -149,6 +156,7 @@ export function filterSurveys(
 
   return surveys.filter(survey => {
     const surveyDay = survey.createdAt.slice(0, 10);
+    if (filters.surveyId && survey.id !== filters.surveyId) return false;
     if (
       filters.floor &&
       filters.floor !== survey.floorName &&
@@ -260,7 +268,6 @@ export function buildAnalytics(
   const areas = new Map<string, Usage>();
   const furniture = new Map<string, Usage>();
   const seats = new Map<string, Usage>();
-  const activityCounts = new Map<string, number>();
   const namesByTypeId = new Map(
     furnitureTypes.map(type => [type.ftype, type.name])
   );
@@ -350,15 +357,6 @@ export function buildAnalytics(
           },
           sampledIds
         );
-
-        if (observation === 'occupied') {
-          for (const activity of seat.activity) {
-            activityCounts.set(
-              activity,
-              (activityCounts.get(activity) ?? 0) + 1
-            );
-          }
-        }
       }
     }
   }
@@ -368,17 +366,11 @@ export function buildAnalytics(
     : null;
   total.coverage = calculateCoverage(total.observed, total.seats);
   total.samples = uniqueSurveys.length;
-
-  const activities = [...activityCounts]
-    .map(([name, count]) => ({ name, count }))
-    .sort((left, right) => right.count - left.count);
-
   return {
     floors: sortUsage(floors.values()),
     areas: sortUsage(areas.values()),
     furniture: sortUsage(furniture.values()),
     seats: sortUsage(seats.values()),
-    activities,
     total,
     surveyCount: uniqueSurveys.length
   };
@@ -500,9 +492,9 @@ export function buildFurnitureHeatmap(
  */
 export function buildOutletProximity(surveys: Survey[]): OutletProximity {
   const bands: OutletProximityBand[] = [
-    { id: 'near', label: 'Near (0–50 map units)', observedSeats: 0, occupiedSeats: 0, rate: null },
-    { id: 'middle', label: 'Middle (>50–100 map units)', observedSeats: 0, occupiedSeats: 0, rate: null },
-    { id: 'far', label: 'Far (>100 map units)', observedSeats: 0, occupiedSeats: 0, rate: null }
+    { id: 'near', label: 'Near an outlet', observedSeats: 0, occupiedSeats: 0, rate: null },
+    { id: 'middle', label: 'Medium distance', observedSeats: 0, occupiedSeats: 0, rate: null },
+    { id: 'far', label: 'Far from outlets', observedSeats: 0, occupiedSeats: 0, rate: null }
   ];
   let eligibleSurveys = 0;
   let missingSnapshotSurveys = 0;

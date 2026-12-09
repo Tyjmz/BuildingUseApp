@@ -5,6 +5,7 @@ import type {
 } from './spaceUseService';
 import { createId } from './createId.ts';
 import { getSnapshot, notify, requireBackend } from '../data/store.ts';
+import { synchronizeFurnitureSeatCounts } from './spaceUseService.ts';
 
 export type LayoutDocument = {
   schemaVersion: 2;
@@ -24,9 +25,10 @@ export type LayoutDocument = {
 export type LayoutIdentity = Pick<LayoutDocument, 'buildingId' | 'buildingName' | 'floorStableId'>;
 
 function withIdentity(layout: LayoutDocument, identity?: LayoutIdentity): LayoutDocument {
-  return identity
+  const copy = identity
     ? { ...structuredClone(layout), ...identity }
     : structuredClone(layout);
+  return { ...copy, furniture: synchronizeFurnitureSeatCounts(copy.furniture) };
 }
 
 export function loadPublishedLayout(
@@ -80,6 +82,7 @@ export async function saveLayoutDraft(
   const floorId = requireFloorId(layout);
   const updated: LayoutDocument = {
     ...structuredClone(layout),
+    furniture: synchronizeFurnitureSeatCounts(layout.furniture),
     status: 'draft',
     updatedAt: new Date().toISOString()
   };
@@ -95,8 +98,12 @@ export async function publishLayout(
   layout: LayoutDocument
 ): Promise<LayoutDocument> {
   const floorId = requireFloorId(layout);
-  const published = await requireBackend().publishLayout(floorId, {
+  const normalizedLayout = {
     ...structuredClone(layout),
+    furniture: synchronizeFurnitureSeatCounts(layout.furniture)
+  };
+  const published = await requireBackend().publishLayout(floorId, {
+    ...normalizedLayout,
     id: createId(),
     status: 'published',
     updatedAt: new Date().toISOString()

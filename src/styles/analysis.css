@@ -5,9 +5,51 @@
   margin-top: 5px;
 }
 .details-modal {
-  --width: min(620px, 94vw);
-  --height: min(80vh, 700px);
-  --border-radius: 14px;
+  width: min(620px, 94vw);
+  height: min(80vh, 700px);
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr);
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 18px 60px #173d3740;
+}
+.survey-modal-overlay {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #173d3766;
+}
+.survey-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.survey-modal-header h2 {
+  margin: 0;
+  color: var(--text-heading);
+  font: 700 14px Manrope, sans-serif;
+}
+.survey-modal-header button {
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  color: #176b5e;
+  font: 700 13px Manrope, sans-serif;
+  cursor: pointer;
+}
+.survey-modal-content {
+  min-height: 0;
+  overflow-y: auto;
+  background: #fff;
 }
 .details-modal ion-toolbar {
   padding: 0 14px;

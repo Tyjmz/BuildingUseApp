@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent, ChangeEvent } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
-import { addOutline, archiveOutline, pencilOutline } from 'ionicons/icons';
+import { addOutline, archiveOutline, pencilOutline, trashOutline } from 'ionicons/icons';
 import FurnitureGlyph, { getFurnitureGlyphBounds } from './FurnitureGlyph';
 import PageToolbar from './PageToolbar';
 import {
@@ -10,6 +10,7 @@ import {
   DEFAULT_FURNITURE_COLOR,
   archiveFurnitureCatalogItem,
   createFurnitureCatalogItem,
+  deleteFurnitureCatalogItem,
   getDefaultFootprint,
   listFurnitureCatalogItems,
   loadFurnitureCatalogImage,
@@ -159,6 +160,20 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
     }
   }
 
+  async function permanentlyDeleteItem(item: FurnitureCatalogItem) {
+    const confirmed = window.confirm(
+      `Permanently delete "${item.name}" from the furniture catalog?\n\nSaved layouts and surveys keep their historical furniture data, but this definition will no longer be available for catalog use.`
+    );
+    if (!confirmed) return;
+    try {
+      await deleteFurnitureCatalogItem(item);
+      reload();
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not permanently delete this item.');
+    }
+  }
+
   function selectImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] ?? null;
     setEditor(current => current ? { ...current, file } : current);
@@ -275,16 +290,28 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
           {imageUrls[item.id] && (
             <img className="catalog-photo" src={imageUrls[item.id]} alt={`${item.name} catalog photo`} />
           )}
-          {!archived && (
-            <div className="catalog-item-actions">
+          <div className="catalog-item-actions">
+            {!archived ? (
+              <>
               <button type="button" aria-label={`Edit ${item.name}`} onClick={() => editItem(item)}>
                 <IonIcon icon={pencilOutline} />
               </button>
               <button type="button" aria-label={`Remove ${item.name}`} onClick={() => archiveItem(item)}>
                 <IonIcon icon={archiveOutline} />
               </button>
-            </div>
-          )}
+              </>
+            ) : (
+              <button
+                type="button"
+                className="catalog-permanent-delete"
+                aria-label={`Permanently delete ${item.name}`}
+                title="Permanently delete catalog definition"
+                onClick={() => permanentlyDeleteItem(item)}
+              >
+                <IonIcon icon={trashOutline} />
+              </button>
+            )}
+          </div>
         </article>
         {!archived && editor?.item?.id === item.id && renderEditor()}
       </div>
@@ -324,13 +351,18 @@ export default function FurnitureItems({ onCatalogChanged }: Props) {
       </section>
 
       {archivedItems.length > 0 && (
-        <section className="catalog-section" aria-labelledby="archived-catalog-heading">
-          <div className="catalog-section-heading">
-            <h2 id="archived-catalog-heading">Archived definitions</h2>
-            <span>Kept for saved layouts and surveys</span>
+        <details className="catalog-section catalog-archived-section">
+          <summary className="catalog-section-heading">
+            <span className="catalog-archived-title" id="archived-catalog-heading">Archived definitions</span>
+            <span className="catalog-archived-meta">
+              <span>Kept for saved layouts and surveys</span>
+              <i className="catalog-archived-toggle" aria-hidden="true" />
+            </span>
+          </summary>
+          <div className="catalog-item-list catalog-archived-list">
+            {archivedItems.map(item => itemCard(item, true))}
           </div>
-          <div className="catalog-item-list">{archivedItems.map(item => itemCard(item, true))}</div>
-        </section>
+        </details>
       )}
 
     </section>

@@ -129,22 +129,23 @@
   display: flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 13px;
   min-width: 0;
-  color: #173d37;
-  font-weight: var(--font-weight-extrabold);
-  font-family: var(--font-heading);
-  letter-spacing: 0.12em;
-  font-size: var(--text-md);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.brand:focus-visible {
+  outline: 2px solid #176b5e;
+  outline-offset: 3px;
+  border-radius: 6px;
 }
 .brand img {
-  height: 23px;
-  width: 91px;
+  display: block;
+  height: 64px;
+  width: 120px;
   object-fit: contain;
   object-position: left center;
-}
-.brand > span > span {
-  color: #539487;
 }
 .header-building-select {
   --background: #f7f9f7;

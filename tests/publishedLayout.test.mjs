@@ -1,9 +1,69 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyPublishedLayoutToSurvey, createSurvey, getActiveFloorLayout, getSavedSurveys, saveSurvey } from '../src/services/spaceUseService.ts';
+import { applyPublishedLayoutToSurvey, createSurvey, getActiveFloorLayout, getSavedSurveys, normalizeSurvey, saveSurvey, synchronizeFurnitureSeatCounts } from '../src/services/spaceUseService.ts';
 import { loadEditableLayout, publishLayout, saveLayoutDraft } from '../src/services/layoutStore.ts';
 import { getSnapshot, hydrate } from '../src/data/store.ts';
 import { useBackend } from './helpers.mjs';
+
+test('saved survey overflow seats survive catalog normalization', async () => {
+  await useBackend();
+  const normalized = normalizeSurvey({
+    id: 'overflow-survey',
+    title: 'Overflow survey',
+    surveyor: 'Casey',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    floorId: 1,
+    floorName: 'Floor 1',
+    furniture: [{
+      id: 'rectangle-overflow',
+      x: 10,
+      y: 10,
+      typeId: 1,
+      seats: Array.from({ length: 6 }, () => ({
+        occupied: true,
+        observation: 'occupied',
+        activity: []
+      })),
+      whiteboard: []
+    }]
+  });
+
+  assert.equal(normalized.furniture[0].seats.length, 6);
+  assert.equal(normalized.furniture[0].seats.filter(seat => seat.observation === 'occupied').length, 6);
+});
+
+test('placed furniture uses the exact catalog seat count regardless of legacy seat arrays', async () => {
+  await useBackend();
+  const normalized = synchronizeFurnitureSeatCounts([
+    {
+      id: 'small-circle-3',
+      x: 10,
+      y: 10,
+      typeId: 4,
+      seats: [
+        { occupied: false, observation: 'not-observed', activity: [] },
+        { occupied: false, observation: 'not-observed', activity: [] },
+        { occupied: false, observation: 'not-observed', activity: [] }
+      ],
+      whiteboard: []
+    },
+    {
+      id: 'small-circle-6',
+      x: 20,
+      y: 20,
+      typeId: 4,
+      seats: Array.from({ length: 6 }, () => ({
+        occupied: false,
+        observation: 'not-observed',
+        activity: []
+      })),
+      whiteboard: []
+    }
+  ]);
+
+  assert.equal(normalized[0].seats.length, 4);
+  assert.equal(normalized[1].seats.length, 4);
+});
 
 test('published layout updates survey geometry while retaining observations for matching furniture', () => {
   const survey = {
