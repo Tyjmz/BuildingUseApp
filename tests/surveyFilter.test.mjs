@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterSurveys } from '../src/services/analyticsService.ts';
+import {
+  filterSurveys,
+  meetsMinimumSurveySessions
+} from '../src/services/analyticsService.ts';
 
 function survey(id, floorName, year, month, day, hour, minute) {
   return {
@@ -9,6 +12,32 @@ function survey(id, floorName, year, month, day, hour, minute) {
     createdAt: new Date(year, month - 1, day, hour, minute).toISOString()
   };
 }
+
+test('survey filters can select one specific survey', () => {
+  const surveys = [
+    survey('first', 'Floor 1', 2026, 4, 2, 12, 0),
+    survey('second', 'Floor 1', 2026, 4, 3, 12, 0)
+  ];
+
+  const filtered = filterSurveys(surveys, {
+    floor: null,
+    surveyId: 'second',
+    fromDate: '',
+    toDate: '',
+    fromTime: '',
+    toTime: ''
+  });
+
+  assert.deepEqual(filtered.map(item => item.id), ['second']);
+});
+
+test('minimum survey thresholds include exactly matching session counts', () => {
+  assert.equal(meetsMinimumSurveySessions(1, 1), true);
+  assert.equal(meetsMinimumSurveySessions(1, 2), false);
+  assert.equal(meetsMinimumSurveySessions(3, 3), true);
+  assert.equal(meetsMinimumSurveySessions(4, 5), false);
+  assert.equal(meetsMinimumSurveySessions(5, 5), true);
+});
 
 test('survey filters apply local time bounds and retain date and floor filters', () => {
   const surveys = [

@@ -202,6 +202,18 @@ export async function archiveFurnitureCatalogItem(
   notify();
 }
 
+export async function deleteFurnitureCatalogItem(
+  item: FurnitureCatalogItem,
+  workspaceId = CURRENT_LIBRARY_WORKSPACE_ID
+): Promise<void> {
+  if (item.active) throw new Error('Archive this furniture item before permanently deleting it.');
+  await requireBackend().deleteCatalogItem(workspaceId, item);
+  const items = workspaceItems(workspaceId);
+  const index = items.findIndex(candidate => candidate.id === item.id);
+  if (index >= 0) items.splice(index, 1);
+  notify();
+}
+
 export function validateInput(input: FurnitureCatalogInput): Omit<FurnitureCatalogItem,
   'id' | 'ftype' | 'active' | 'createdAt' | 'updatedAt'> {
   const name = input.name.trim();

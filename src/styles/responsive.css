@@ -63,11 +63,8 @@
     --min-height: 60px;
   }
   .brand img {
-    width: 69px;
-  }
-  .brand {
-    gap: 8px;
-    font-size: 11px;
+    height: 46px;
+    width: 84px;
   }
   .app-layout {
     min-height: calc(100vh - 60px);

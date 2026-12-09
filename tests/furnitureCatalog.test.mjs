@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   archiveFurnitureCatalogItem,
   createFurnitureCatalogItem,
+  deleteFurnitureCatalogItem,
   getDefaultFootprint,
   getLatestFurnitureCatalogDefinition,
   listFurnitureCatalogItems,
@@ -20,6 +21,27 @@ test('the seeded library catalog keeps its stable type numbers and standard shap
     [[1, 'Rectangle Table', 4, 'rectangle'], [2, 'Long Rectangle Table', 6, 'rectangle'], [3, 'Curved Counter', 2, 'L-shape']]
   );
   assert.equal(items.every(item => item.color === '#ffffff' && item.mapIcon === undefined), true);
+});
+
+test('archived catalog definitions can be permanently deleted', async () => {
+  const workspaceId = 'catalog-delete-test';
+  await useBackend();
+  const item = await createFurnitureCatalogItem({
+    name: 'Temporary table',
+    shape: 'rectangle',
+    capacity: 4
+  }, workspaceId);
+
+  await assert.rejects(
+    deleteFurnitureCatalogItem(item, workspaceId),
+    /Archive this furniture item/
+  );
+  await archiveFurnitureCatalogItem(item.id, workspaceId);
+  await deleteFurnitureCatalogItem(
+    listFurnitureCatalogItems(workspaceId).find(candidate => candidate.id === item.id),
+    workspaceId
+  );
+  assert.equal(listFurnitureCatalogItems(workspaceId).length, 0);
 });
 
 test('catalog items are versioned and archived definitions remain available', async () => {

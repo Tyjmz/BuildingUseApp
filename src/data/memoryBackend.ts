@@ -152,6 +152,15 @@ export function createMemoryBackend(options: MemoryBackendOptions = {}): DataBac
       if (index < 0) throw new Error('The furniture item no longer exists.');
       items[index] = clone(item);
     },
+    async deleteCatalogItem(workspaceId: string, item: FurnitureCatalogItem) {
+      requireAdmin();
+      if (item.active) throw new Error('Archive this furniture item before permanently deleting it.');
+      const items = state.catalog[workspaceId] ?? [];
+      const index = items.findIndex(candidate => candidate.id === item.id && !candidate.active);
+      if (index < 0) throw new Error('The furniture item no longer exists.');
+      items.splice(index, 1);
+      if (item.imageKey) catalogPhotos.delete(item.imageKey);
+    },
     async uploadCatalogPhoto(key: string, file: Blob, ifMissing = false): Promise<SaveResult> {
       requireAdmin();
       if (catalogPhotos.has(key)) {

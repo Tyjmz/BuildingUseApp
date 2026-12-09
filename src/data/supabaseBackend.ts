@@ -258,6 +258,20 @@ export function createSupabaseBackend(client: SupabaseClient, signedInUserId: st
       if (!data?.length) throw new Error('Only administrators can edit the catalog, or the item no longer exists.');
     },
 
+    async deleteCatalogItem(workspaceId, item) {
+      await userId();
+      if (item.active) throw new Error('Archive this furniture item before permanently deleting it.');
+      const { data, error } = await client
+        .from('furniture_catalog_items')
+        .delete()
+        .eq('id', item.id)
+        .eq('workspace_id', workspaceId)
+        .select('id');
+      if (error) fail(error, 'Could not permanently delete the catalog item.');
+      if (!data?.length) throw new Error('Only administrators can delete the catalog item, or it no longer exists.');
+      if (item.imageKey) await removeObjects(CATALOG_PHOTO_BUCKET, [item.imageKey]);
+    },
+
     async uploadCatalogPhoto(key, file, ifMissing = false): Promise<SaveResult> {
       const { error } = await client.storage.from(CATALOG_PHOTO_BUCKET).upload(key, file, {
         contentType: file.type || undefined,
