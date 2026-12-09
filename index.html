@@ -4,10 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#163b35" />
+    <link rel="icon" type="image/png" href="./assets/BUA_logo.png" />
+    <link rel="preload" as="image" href="./assets/BUA_logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <title>BuildingUseAnalyizer</title>
+    <title>Building Use Analyzer</title>
+    <style>
+      #root:empty::before {
+        content: "";
+        position: fixed;
+        z-index: 100;
+        inset: 0 0 auto 0;
+        height: 70px;
+        box-sizing: border-box;
+        border-bottom: 1px solid #dfe7e2;
+        background: #fff url("./assets/BUA_logo.png") 20px center / 120px 64px no-repeat;
+      }
+    </style>
   </head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

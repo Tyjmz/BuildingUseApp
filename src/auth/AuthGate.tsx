@@ -49,8 +49,7 @@ function Shell({ children }: { children: ReactNode }) {
           <IonToolbar>
             <div className="app-header-content">
               <div className="brand">
-                <img src={assetUrl('assets/logo.svg')} alt="Cal Poly Humboldt" />
-                <span>Building<span>UseAnalyizer</span></span>
+                <img src={assetUrl('assets/BUA_logo.png')} alt="Building Use Analyzer" />
               </div>
             </div>
           </IonToolbar>
